@@ -34,6 +34,8 @@ class IslandView(context: Context) : View(context) {
         fun onOpenApp()
         fun onVolume()
         fun onSwipeUp()
+        /** A swipe down beside the pill, where the status bar would have taken it. */
+        fun onPullDown()
     }
 
     var listener: Listener? = null
@@ -46,8 +48,13 @@ class IslandView(context: Context) : View(context) {
     var volumeMax = 1
     var battery = 0
     var recordSince = 0L
+    /** Width of the idle pill, i.e. the camera area that compact content must leave free. */
+    var cameraWidth = 0
     /** 0..1, fades content in while the pill morphs. */
     var contentAlpha = 1f
+    /** Drawn pill size while morphing (0 = fill the window); the pill is centred horizontally. */
+    var pillW = 0f
+    var pillH = 0f
     /** Free-running 0..1 phase for dots, rings and pulses. */
     var pulse = 0f
 
@@ -121,14 +128,37 @@ class IslandView(context: Context) : View(context) {
         typeface = Typeface.create(face, if (bold) Typeface.BOLD else Typeface.NORMAL)
     }
 
-    override fun onTouchEvent(event: MotionEvent): Boolean = gestures.onTouchEvent(event) || true
+    private fun offsetX() = (width - pillW) / 2
+    private var outsideDownY = -1f
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val ox = offsetX()
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            val inside = event.x >= ox && event.x <= ox + pillW && event.y <= pillH
+            outsideDownY = if (inside) -1f else event.y
+        }
+        if (outsideDownY >= 0) {
+            // Beside the pill: a swipe down still opens the notification shade.
+            if (event.actionMasked == MotionEvent.ACTION_MOVE && event.y - outsideDownY > 24 * dp) {
+                outsideDownY = -1f
+                listener?.onPullDown()
+            }
+            return true
+        }
+        val ev = MotionEvent.obtain(event).apply { offsetLocation(-ox, 0f) }
+        gestures.onTouchEvent(ev)
+        ev.recycle()
+        return true
+    }
 
     override fun onDraw(canvas: Canvas) {
-        val w = width.toFloat()
-        val h = height.toFloat()
+        val w = pillW
+        val h = pillH
+        if (w <= 0 || h <= 0) return
+        canvas.translate(offsetX(), 0f)
         val r = min(h / 2f, 32 * dp)
         canvas.drawRoundRect(0f, 0f, w, h, r, r, bg)
-        val border = if (mode == Mode.ALERT || mode == Mode.RECORD) redLine else outline
+        val border = if (mode == Mode.ALERT) redLine else outline
         val inset = border.strokeWidth / 2
         canvas.drawRoundRect(inset, inset, w - inset, h - inset, r, r, border)
         if (contentAlpha <= 0.02f) return
@@ -136,8 +166,8 @@ class IslandView(context: Context) : View(context) {
         canvas.saveLayerAlpha(0f, 0f, w, h, (contentAlpha * 255).toInt())
         when (mode) {
             Mode.ALERT -> alert?.let { drawAlert(canvas, it, w, h) }
-            Mode.VOLUME -> drawLevel(canvas, ::speaker, "", volume, volumeMax, w, h)
-            Mode.CHARGE -> drawLevel(canvas, ::bolt, "$battery%", battery, 100, w, h)
+            Mode.VOLUME -> drawLevel(canvas, ::speaker, "${volume * 100 / volumeMax.coerceAtLeast(1)}", volume, volumeMax, w, h)
+            Mode.CHARGE -> drawLevel(canvas, ::bolt, "$battery", battery, 100, w, h)
             Mode.BLUETOOTH -> headset?.let { drawHeadset(canvas, it, w, h) }
             Mode.RECORD -> drawRecord(canvas, w, h)
             Mode.MEDIA -> media?.let { if (expanded) drawPlayer(canvas, it, w, h) else drawMini(canvas, it, w, h) }
@@ -150,9 +180,9 @@ class IslandView(context: Context) : View(context) {
 
     private fun drawMini(c: Canvas, m: Media, w: Float, h: Float) {
         val s = h * 0.66f
-        val left = (h - s) / 2
-        art(c, m.art, left + 2 * dp, (h - s) / 2, s, s * 0.3f)
-        waveform(c, w - h * 0.5f - 26 * dp, h / 2, 26 * dp, h * 0.5f, m.playing)
+        art(c, m.art, leftEar(w) - s / 2, (h - s) / 2, s, s * 0.3f)
+        val ww = 20 * dp
+        waveform(c, rightEar(w) - ww / 2, h / 2, ww, h * 0.46f, m.playing)
     }
 
     private fun drawPlayer(c: Canvas, m: Media, w: Float, h: Float) {
@@ -254,18 +284,14 @@ class IslandView(context: Context) : View(context) {
     }
 
     private fun drawLevel(c: Canvas, icon: (Canvas, Float, Float, Float) -> Unit, label: String, level: Int, max: Int, w: Float, h: Float) {
-        val pad = h / 2
-        icon(c, pad + 2 * dp, h / 2, h * 0.22f)
-        if (label.isNotEmpty()) c.drawText(label, pad + h * 0.45f, baseline(mono, h / 2), mono)
-        val count = 16
-        val lit = Island.dots(level, max, count)
-        val radius = h * 0.075f
-        val step = radius * 3f
-        var x = w - pad - step * (count - 1)
-        for (i in 0 until count) {
-            c.drawCircle(x, h / 2, radius, if (i < lit) white else dim)
-            x += step
-        }
+        icon(c, leftEar(w), h / 2, h * 0.24f)
+        // Right ear: the number, with a thin ring that fills like the level (as in the video).
+        val rx = rightEar(w)
+        val rad = h * 0.3f
+        tmp.set(rx - rad, h / 2 - rad, rx + rad, h / 2 + rad)
+        stroke.alpha = 60; c.drawCircle(rx, h / 2, rad, stroke); stroke.alpha = 255
+        c.drawArc(tmp, -90f, 360f * level / max.coerceAtLeast(1), false, stroke)
+        c.drawText(label, rx - small.measureText(label) / 2, baseline(small, h / 2), small)
     }
 
     private fun drawHeadset(c: Canvas, hs: Headset, w: Float, h: Float) {
@@ -297,13 +323,13 @@ class IslandView(context: Context) : View(context) {
     }
 
     private fun drawRecord(c: Canvas, w: Float, h: Float) {
-        val pad = h / 2
+        val lx = leftEar(w)
         val s = 0.75f + 0.25f * sin(pulse * 6.283f)
-        c.drawCircle(pad, h / 2, h * 0.16f * s, red)
+        red.alpha = 70; c.drawCircle(lx, h / 2, h * 0.3f * s, red); red.alpha = 255
+        c.drawCircle(lx, h / 2, h * 0.15f, red)
         val secs = if (recordSince > 0) (System.currentTimeMillis() - recordSince) / 1000 else 0
-        val t = String.format(java.util.Locale.ROOT, "%02d:%02d", secs / 60, secs % 60)
-        c.drawText(t, w - pad - mono.measureText(t), baseline(mono, h / 2), mono)
-        c.drawText("REC", pad + h * 0.35f, baseline(small, h / 2), small)
+        val t = String.format(java.util.Locale.ROOT, "%d:%02d", secs / 60, secs % 60)
+        c.drawText(t, rightEar(w) - mono.measureText(t) / 2, baseline(mono, h / 2), mono)
     }
 
     // ---------- icons ----------
@@ -358,6 +384,11 @@ class IslandView(context: Context) : View(context) {
         c.drawRoundRect(x - s - 2 * dp, y - 1 * dp, x - s + 4 * dp, y + s * 0.9f, 2 * dp, 2 * dp, white)
         c.drawRoundRect(x + s - 4 * dp, y - 1 * dp, x + s + 2 * dp, y + s * 0.9f, 2 * dp, 2 * dp, white)
     }
+
+    /** Centres of the two "ears" left and right of the camera in a compact pill. */
+    private fun ear(w: Float) = ((w - cameraWidth) / 2).coerceAtLeast(pillH)
+    private fun leftEar(w: Float) = ear(w) / 2 + 3 * dp
+    private fun rightEar(w: Float) = w - ear(w) / 2 - 3 * dp
 
     private fun ellipsize(s: String, p: TextPaint, avail: Float): String =
         TextUtils.ellipsize(s, p, avail.coerceAtLeast(0f), TextUtils.TruncateAt.END).toString()

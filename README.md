@@ -6,11 +6,13 @@ camera and morphs to show what's happening: music, volume, charging and notifica
 [![Android CI](https://github.com/Real3rr0r303YT/NothingIsland/actions/workflows/android.yml/badge.svg)](https://github.com/Real3rr0r303YT/NothingIsland/actions/workflows/android.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
+![NothingIsland preview: volume, charging, AirPods, screen recording, music, player, notification](docs/preview.gif)
+
 ## What it shows
 
 | State | What you see | Interaction |
 |---|---|---|
-| Idle | Small black pill around the camera | — |
+| Idle | Small black pill around the camera | Touches pass through to the status bar |
 | Music (Spotify, YouTube Music, any player) | Album art on the left, red dot-matrix equalizer on the right | Tap to open the player |
 | Player | Art, artist, title, dotted red progress with time left, buttons: open app · ⏮ · ⏯ · ⏭ · volume | Swipe left/right for next/previous, swipe up to close |
 | TikTok, Instagram, browser audio | Same pill, even without a media session | ⏮ ⏯ ⏭ are sent as media keys |
@@ -26,8 +28,11 @@ so the pill fits any camera cutout. Every part can be switched off.
 
 1. Download `NothingIsland-vX.Y.Z.apk` from [Releases](https://github.com/Real3rr0r303YT/NothingIsland/releases/latest)
    (or get it with [NothingStore](https://github.com/Real3rr0r303YT/NothingStore)).
-2. Open the app and grant **Draw over other apps**, **Notification access** and **Nearby devices** (for the headphone animation).
-3. Adjust the sliders until the pill sits on your camera.
+2. Open the app and grant **Notification access**, **Nearby devices** (headphone animation) and turn on NothingIsland under **Accessibility**.
+   The accessibility layer is what puts the island *above* the clock and status icons, like the real one; it reads no screen content.
+   If the switch is greyed out: App info → ⋮ → *Allow restricted settings*. Without it the island falls back to **Draw over other apps**, below the status bar.
+3. Tap **PREVIEW ALL STATES** to see every animation once.
+4. Adjust the sliders until the pill sits on your camera.
 
 Android 8.0+ · tiny APK, no AndroidX, no Google libraries.
 

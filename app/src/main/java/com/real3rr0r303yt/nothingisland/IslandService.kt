@@ -61,6 +61,8 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     }
 
     private val active = mutableSetOf<Mode>()
+    /** Fake track while the preview runs, so every state can be seen without a player. */
+    private var demoMedia: Media? = null
     private val expiry = mutableMapOf<Mode, Runnable>()
     private var expanded = false
     private var alertIntent: PendingIntent? = null
@@ -70,6 +72,14 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
 
     private var sessions: MediaSessionManager? = null
     private var controller: MediaController? = null
+
+    /** Advances the REC timer even when the system has animations turned off. */
+    private val recordTick = object : Runnable {
+        override fun run() {
+            view?.invalidate()
+            if (Mode.RECORD in active) main.postDelayed(this, 1000)
+        }
+    }
 
     private val tick = object : Runnable {
         override fun run() {
@@ -168,16 +178,24 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private fun attach() {
-        if (view != null || !Settings.canDrawOverlays(this) || !prefs.getBoolean(KEY_ENABLED, true)) return
-        val v = IslandView(this).also { it.listener = this }
+        // Above the status bar when the accessibility layer is on, else a normal overlay below it.
+        val host = IslandAccess.instance
+        if (view != null || !prefs.getBoolean(KEY_ENABLED, true)) return
+        if (host == null && !Settings.canDrawOverlays(this)) return
+        wm = (host ?: this).getSystemService(WindowManager::class.java)
+        val v = IslandView(host ?: this).also { it.listener = this; it.cameraWidth = dp(prefs.getInt(KEY_WIDTH, 110)) }
         val (w, h) = targetSize(Mode.IDLE)
+        v.pillW = w.toFloat()
+        v.pillH = h.toFloat()
+        // Full screen width that never changes: only the drawn pill morphs, so it cannot jump sideways.
         val params = WindowManager.LayoutParams(
-            w, h,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.MATCH_PARENT, h + dp(8),
+            if (host != null) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY else WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
@@ -217,9 +235,9 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         return when (mode) {
             Mode.ALERT -> full to dp(74)
             Mode.BLUETOOTH -> full to dp(72)
-            Mode.VOLUME, Mode.CHARGE -> (w0 + dp(170)).coerceAtMost(full) to h0
-            Mode.RECORD -> (w0 + dp(110)).coerceAtMost(full) to h0
-            Mode.MEDIA -> if (expanded) full to dp(196) else (w0 + dp(100)).coerceAtMost(full) to h0
+            // Compact states keep the camera in the middle and add one "ear" on each side.
+            Mode.VOLUME, Mode.CHARGE, Mode.RECORD -> (w0 + dp(84)).coerceAtMost(full) to h0
+            Mode.MEDIA -> if (expanded) full to dp(196) else (w0 + dp(76)).coerceAtMost(full) to h0
             Mode.IDLE -> w0 to h0
         }
     }
@@ -237,25 +255,48 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         if (animated) { if (!pulse.isStarted) pulse.start() } else pulse.cancel()
 
         val (tw, th) = targetSize(mode)
-        if (params.width == tw && params.height == th) { v.contentAlpha = 1f; v.invalidate(); return }
-        val sw = params.width
-        val sh = params.height
+        // Idle: touches go straight to the status bar underneath.
+        val flags = if (mode == Mode.IDLE) params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        else params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        val sw = v.pillW.toInt()
+        val sh = v.pillH.toInt()
+        if (sw == tw && sh == th) {
+            if (flags != params.flags) { params.flags = flags; runCatching { wm.updateViewLayout(v, params) } }
+            v.contentAlpha = 1f; v.invalidate(); return
+        }
         morph?.cancel()
         if (changed) v.contentAlpha = 0f
+        // Grow the window (height only, top-anchored) once, morph the pill inside, shrink at the end.
+        params.flags = flags
+        params.height = maxOf(params.height, th + dp(8))
+        runCatching { wm.updateViewLayout(v, params) }
         morph = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 420
             interpolator = OvershootInterpolator(1.1f)
             addUpdateListener { a ->
                 val f = a.animatedValue as Float
-                val p = lp ?: return@addUpdateListener
-                p.width = Island.lerp(sw, tw, f).coerceAtLeast(1)
-                p.height = Island.lerp(sh, th, f).coerceAtLeast(1)
                 view?.let {
+                    it.pillW = Island.lerp(sw, tw, f).coerceIn(1, resources.displayMetrics.widthPixels).toFloat()
+                    it.pillH = Island.lerp(sh, th, f).coerceIn(1, params.height).toFloat()
                     it.contentAlpha = ((a.animatedFraction - 0.35f) / 0.65f).coerceIn(0f, 1f)
-                    runCatching { wm.updateViewLayout(it, p) }
                     it.invalidate()
                 }
             }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                private var cancelled = false
+                override fun onAnimationCancel(animation: android.animation.Animator) { cancelled = true }
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    if (cancelled) return
+                    val p = lp ?: return
+                    val iv = view ?: return
+                    iv.pillW = tw.toFloat()
+                    iv.pillH = th.toFloat()
+                    iv.contentAlpha = 1f
+                    p.height = th + dp(8)
+                    runCatching { wm.updateViewLayout(iv, p) }
+                    iv.invalidate()
+                }
+            })
             start()
         }
     }
@@ -300,6 +341,8 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         if (on && Mode.RECORD !in active) {
             view?.recordSince = since
             active += Mode.RECORD
+            main.removeCallbacks(recordTick)
+            main.post(recordTick)
             render()
         } else if (!on && active.remove(Mode.RECORD)) {
             render()
@@ -346,7 +389,24 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     }
 
     /** The playing session (Spotify, YouTube Music, ...), or a generic entry when audio plays without one. */
+    /** Plays every state once: volume, charging, headphones, recording, music, player, notification. */
+    private fun preview() {
+        val steps = listOf<Pair<Long, () -> Unit>>(
+            0L to { view?.volume = 9; view?.volumeMax = 15; flash(Mode.VOLUME, 1800) },
+            2200L to { view?.battery = 80; flash(Mode.CHARGE, 1800) },
+            4400L to { view?.headset = Headset("AirPods 4", 80); flash(Mode.BLUETOOTH, 3000) },
+            7800L to { setRecording(true, System.currentTimeMillis() - 4000) },
+            11000L to { setRecording(false); demoMedia = Media("Slide da Treme", "Melodica", true, 29000, 104000, controllable = false); refreshMedia() },
+            13500L to { expanded = true; render() },
+            17000L to { expanded = false; render() },
+            19000L to { demoMedia = null; refreshMedia() },
+            19500L to { showAlert(Alert("drift.NG", "drift.NG", "Hi, bist du da?"), null) },
+        )
+        steps.forEach { (at, step) -> main.postDelayed(step, at) }
+    }
+
     private fun currentMedia(): Media? {
+        demoMedia?.let { return it }
         val c = controller
         val state = c?.playbackState
         val meta = c?.metadata
@@ -419,11 +479,16 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
 
     override fun onSharedPreferenceChanged(p: SharedPreferences, key: String?) {
         when {
-            key == KEY_TEST -> showAlert(Alert(getString(R.string.app_name), "Hello from the island", "Tap to open · swipe up to hide"), null)
+            key == KEY_LAYER -> { detach(); attach() }
+            key == KEY_TEST -> preview()
             !p.getBoolean(KEY_ENABLED, true) -> detach()
             view == null -> attach()
             else -> {
-                lp?.y = dp(p.getInt(KEY_Y, 10))
+                view?.cameraWidth = dp(p.getInt(KEY_WIDTH, 110))
+                lp?.let { params ->
+                    params.y = dp(p.getInt(KEY_Y, 10))
+                    view?.let { runCatching { wm.updateViewLayout(it, params) } }
+                }
                 refreshMedia()
                 render()
             }
@@ -431,6 +496,10 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     }
 
     // ---------- touch ----------
+
+    override fun onPullDown() {
+        IslandAccess.instance?.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
+    }
 
     override fun onTap() {
         when (view?.mode) {
@@ -502,6 +571,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
 
     companion object {
         const val PREFS = "island"
+        const val KEY_LAYER = "layer"
         const val KEY_ENABLED = "enabled"
         const val KEY_ALERTS = "alerts"
         const val KEY_MEDIA = "media"

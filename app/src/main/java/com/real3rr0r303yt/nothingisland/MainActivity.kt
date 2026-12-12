@@ -27,6 +27,7 @@ class MainActivity : Activity() {
     private lateinit var overlayRow: Button
     private lateinit var accessRow: Button
     private lateinit var btRow: Button
+    private lateinit var layerRow: Button
     private val dp get() = resources.displayMetrics.density
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -48,6 +49,9 @@ class MainActivity : Activity() {
         btRow = button {
             if (Build.VERSION.SDK_INT >= 31) requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 1)
         }
+        layerRow = button { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        col.addView(layerRow)
+        col.addView(label("Turn on NothingIsland under Accessibility so the island sits above the clock and icons, like the real one. If it is greyed out: App info → ⋮ → Allow restricted settings.", 11f, grey = true))
         col.addView(overlayRow)
         col.addView(accessRow)
         col.addView(btRow)
@@ -69,11 +73,13 @@ class MainActivity : Activity() {
         col.addView(slider("Top offset", IslandService.KEY_Y, 10, 0, 60))
         col.addView(space())
 
-        col.addView(button("TEST NOTIFICATION") { prefs.edit().putLong(IslandService.KEY_TEST, System.nanoTime()).apply() })
+        col.addView(button("PREVIEW ALL STATES") { prefs.edit().putLong(IslandService.KEY_TEST, System.nanoTime()).apply() })
         col.addView(space())
         col.addView(label("Tap: open / expand · Swipe left/right: next/previous · Swipe up: hide · 100% offline, no internet permission · GPL-3.0", 11f, grey = true))
 
         setContentView(ScrollView(this).apply { addView(col) })
+        // `adb shell am start -n <pkg>/.MainActivity --ez preview true` runs the preview (used by CI screenshots).
+        if (intent.getBooleanExtra("preview", false)) prefs.edit().putLong(IslandService.KEY_TEST, System.nanoTime()).apply()
     }
 
     override fun onResume() {
@@ -85,7 +91,10 @@ class MainActivity : Activity() {
         val overlay = Settings.canDrawOverlays(this)
         val access = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
             ?.contains(packageName) == true
-        overlayRow.text = (if (overlay) "●  " else "○  ") + "Draw over other apps"
+        val layer = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+            ?.contains("$packageName/") == true
+        layerRow.text = (if (layer) "●  " else "○  ") + "Above status bar (accessibility)"
+        overlayRow.text = (if (overlay || layer) "●  " else "○  ") + "Draw over other apps" + if (layer) " (not needed)" else ""
         accessRow.text = (if (access) "●  " else "○  ") + "Notification access (music + alerts)"
         val bt = Build.VERSION.SDK_INT < 31 || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
         btRow.text = (if (bt) "●  " else "○  ") + "Nearby devices (headphone animation)"
