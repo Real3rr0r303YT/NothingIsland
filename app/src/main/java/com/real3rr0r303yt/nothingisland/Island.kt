@@ -4,7 +4,8 @@ import android.graphics.Bitmap
 import java.util.Locale
 
 /** What the island shows. Higher [rank] wins when several are active. */
-enum class Mode(val rank: Int) { IDLE(0), MEDIA(1), RECORD(2), CHARGE(3), BLUETOOTH(4), VOLUME(5), ALERT(6) }
+/** LIVE is a running timer or call, CALL is one that rings. */
+enum class Mode(val rank: Int) { IDLE(0), MEDIA(1), LIVE(2), RECORD(3), CHARGE(4), BLUETOOTH(5), VOLUME(6), ALERT(7), CALL(8) }
 
 /** [controllable] is false when audio plays without a media session (e.g. TikTok); then only media keys work. */
 data class Media(
@@ -19,6 +20,23 @@ data class Media(
 
 data class Alert(val app: String, val title: String, val text: String, val avatar: Bitmap? = null, val appIcon: Bitmap? = null)
 
+/** A notification button; [tone] is 1 for accept (green), -1 for decline (red), 0 neutral. */
+data class Choice(val label: String, val tone: Int = 0, val intent: android.app.PendingIntent? = null)
+
+/** A call, timer, stopwatch or alarm. [base] is the chronometer's epoch time, 0 if it has none ([fixed] is shown then). */
+data class Live(
+    val key: String,
+    val isCall: Boolean,
+    val title: String,
+    val text: String,
+    val base: Long = 0,
+    val countDown: Boolean = false,
+    val fixed: String = "",
+    val avatar: Bitmap? = null,
+    val choices: List<Choice> = emptyList(),
+    val open: android.app.PendingIntent? = null,
+)
+
 /** [battery] is -1 until the headset reports it. */
 data class Headset(val name: String, val battery: Int = -1)
 
@@ -31,6 +49,19 @@ object Island {
     fun clock(ms: Long): String {
         val s = ms.coerceAtLeast(0) / 1000
         return String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60)
+    }
+
+    /** Elapsed time since [base], or time left until it for a countdown. */
+    fun liveTime(base: Long, countDown: Boolean, now: Long): String = clock(if (countDown) base - now + 999 else now - base)
+
+    fun isClock(category: String?, pkg: String): Boolean =
+        category == "alarm" || category == "stopwatch" || pkg.contains("clock", ignoreCase = true)
+
+    /** Accept / decline meaning of a notification button, by its label. */
+    fun tone(label: String): Int = when {
+        listOf("answer", "accept", "annehmen", "abheben").any { label.contains(it, true) } -> 1
+        listOf("decline", "reject", "hang up", "ablehnen", "auflegen", "beenden", "dismiss", "stop").any { label.contains(it, true) } -> -1
+        else -> 0
     }
 
     /** Time left as shown on the right of the progress bar: "-1:15". */

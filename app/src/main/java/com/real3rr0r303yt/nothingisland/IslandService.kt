@@ -63,6 +63,8 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     private val active = mutableSetOf<Mode>()
     /** Fake track while the preview runs, so every state can be seen without a player. */
     private var demoMedia: Media? = null
+    private var ringing: Live? = null
+    private var ongoing: Live? = null
     private val expiry = mutableMapOf<Mode, Runnable>()
     private var expanded = false
     private var alertIntent: PendingIntent? = null
@@ -77,7 +79,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     private val recordTick = object : Runnable {
         override fun run() {
             view?.invalidate()
-            if (Mode.RECORD in active) main.postDelayed(this, 1000)
+            if (Mode.RECORD in active || Mode.LIVE in active) main.postDelayed(this, 1000)
         }
     }
 
@@ -154,7 +156,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         }
         attach()
         // A recorder may already be running when we start.
-        runCatching { activeNotifications?.forEach { checkRecording(it, posted = true) } }
+        runCatching { activeNotifications?.forEach { if (!checkRecording(it, posted = true)) checkLive(it) } }
     }
 
     override fun onListenerDisconnected() {
@@ -235,6 +237,8 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         return when (mode) {
             Mode.ALERT -> full to dp(74)
             Mode.BLUETOOTH -> full to dp(72)
+            Mode.CALL -> full to dp(128)
+            Mode.LIVE -> if (expanded) full to dp(128) else (w0 + dp(96)).coerceAtMost(full) to h0
             // Compact states keep the camera in the middle and add one "ear" on each side.
             Mode.VOLUME, Mode.CHARGE, Mode.RECORD -> (w0 + dp(84)).coerceAtMost(full) to h0
             Mode.MEDIA -> if (expanded) full to dp(196) else (w0 + dp(76)).coerceAtMost(full) to h0
@@ -247,11 +251,12 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         val v = view ?: return
         val params = lp ?: return
         val mode = Island.pick(active)
-        if (mode != Mode.MEDIA) expanded = false
+        if (mode != Mode.MEDIA && mode != Mode.LIVE) expanded = false
         val changed = mode != v.mode || expanded != v.expanded
         v.mode = mode
         v.expanded = expanded
-        val animated = mode == Mode.MEDIA || mode == Mode.BLUETOOTH || mode == Mode.RECORD
+        val animated = mode == Mode.MEDIA || mode == Mode.BLUETOOTH || mode == Mode.RECORD || mode == Mode.CALL
+        v.live = if (mode == Mode.CALL) ringing else ongoing
         if (animated) { if (!pulse.isStarted) pulse.start() } else pulse.cancel()
 
         val (tw, th) = targetSize(mode)
@@ -401,6 +406,10 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
             17000L to { expanded = false; render() },
             19000L to { demoMedia = null; refreshMedia() },
             19500L to { showAlert(Alert("drift.NG", "drift.NG", "Hi, bist du da?"), null) },
+            25000L to { show(Live("demo", false, "Timer", "Clock", base = System.currentTimeMillis() + 90_000, countDown = true), false) },
+            28000L to { expanded = true; render() },
+            31000L to { dropLive("demo"); show(Live("demo", true, "drift.NG", "Incoming call", choices = listOf(Choice("Decline", -1), Choice("Answer", 1))), true) },
+            35000L to { dropLive("demo") },
         )
         steps.forEach { (at, step) -> main.postDelayed(step, at) }
     }
@@ -437,6 +446,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         if (!::prefs.isInitialized) return
         if (checkRecording(sbn, posted = true)) return
+        if (checkLive(sbn)) return
         if (!prefs.getBoolean(KEY_ALERTS, true)) return
         val n = sbn.notification
         if (sbn.packageName == packageName || sbn.isOngoing ||
@@ -451,7 +461,74 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
-        if (::prefs.isInitialized) checkRecording(sbn, posted = false)
+        if (!::prefs.isInitialized) return
+        checkRecording(sbn, posted = false)
+        dropLive(sbn.key)
+    }
+
+    /** Calls, timers, stopwatches and alarms stay in the island as long as their notification does. */
+    private fun checkLive(sbn: StatusBarNotification): Boolean {
+        val n = sbn.notification
+        val x = n.extras
+        if (sbn.packageName == packageName) return false
+        val isCall = n.category == Notification.CATEGORY_CALL ||
+            x.getString(Notification.EXTRA_TEMPLATE)?.contains("CallStyle") == true
+        if (!isCall && !Island.isClock(n.category, sbn.packageName)) return false
+        if (!prefs.getBoolean(if (isCall) KEY_CALL else KEY_CLOCK, true)) return false
+
+        fun intent(name: String) = @Suppress("DEPRECATION") (x.getParcelable(name) as? PendingIntent)
+        val actions = n.actions.orEmpty().map { Choice(it.title.toString(), Island.tone(it.title.toString()), it.actionIntent) }
+        // CallStyle notifications carry their buttons as extras; others only have titled actions.
+        val answer = intent("android.answerIntent") ?: actions.firstOrNull { it.tone == 1 }?.intent
+        val end = intent("android.declineIntent") ?: intent("android.hangUpIntent")
+            ?: actions.firstOrNull { it.tone == -1 }?.intent
+        val chrono = x.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER)
+        val rings = if (isCall) answer != null else n.fullScreenIntent != null && !chrono
+        // Missed calls, reminders and the like are ordinary notifications.
+        if (!rings && !sbn.isOngoing) { dropLive(sbn.key); return false }
+
+        val choices = when {
+            isCall -> listOfNotNull(
+                end?.let { Choice(if (rings) "Decline" else "Hang up", -1, it) },
+                answer?.takeIf { rings }?.let { Choice("Answer", 1, it) },
+            )
+            else -> actions.take(3)
+        }
+        val title = x.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: appLabel(sbn.packageName)
+        val text = x.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
+        val live = Live(
+            key = sbn.key,
+            isCall = isCall,
+            title = title,
+            text = text.ifEmpty { if (rings && isCall) "Incoming call" else appLabel(sbn.packageName) },
+            base = if (chrono) n.`when` else if (isCall && !rings) sbn.postTime else 0,
+            countDown = x.getBoolean("android.chronometerCountDown"),
+            fixed = Regex("\\d{1,2}(:\\d\\d)+").find("$title $text")?.value ?: "",
+            avatar = n.getLargeIcon()?.let { bitmap(it) },
+            choices = choices,
+            open = n.contentIntent,
+        )
+        dropLive(sbn.key, redraw = false)
+        show(live, rings)
+        return true
+    }
+
+    private fun show(live: Live, rings: Boolean) {
+        if (rings) { ringing = live; active += Mode.CALL } else { ongoing = live; active += Mode.LIVE }
+        main.removeCallbacks(recordTick)
+        main.post(recordTick)
+        render()
+    }
+
+    private fun dropLive(key: String, redraw: Boolean = true) {
+        var changed = false
+        if (ringing?.key == key) { ringing = null; active -= Mode.CALL; changed = true }
+        if (ongoing?.key == key) { ongoing = null; active -= Mode.LIVE; changed = true }
+        if (changed && redraw) render()
+    }
+
+    override fun onChoice(index: Int) {
+        view?.live?.choices?.getOrNull(index)?.intent?.let { send(it) }
     }
 
     private fun showAlert(alert: Alert, intent: PendingIntent?) {
@@ -509,6 +586,8 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
                 render()
             }
             Mode.MEDIA -> { expanded = !expanded; refreshMedia(); render() }
+            Mode.LIVE -> { expanded = !expanded; render() }
+            Mode.CALL -> ringing?.open?.let { send(it) }
             Mode.BLUETOOTH, Mode.VOLUME, Mode.CHARGE -> onSwipeUp()
             else -> Unit
         }
@@ -519,7 +598,8 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     }
 
     override fun onSwipeUp() {
-        active.removeAll(listOf(Mode.ALERT, Mode.VOLUME, Mode.CHARGE, Mode.BLUETOOTH))
+        // A swiped-away ring keeps ringing; it only leaves the island.
+        active.removeAll(listOf(Mode.CALL, Mode.ALERT, Mode.VOLUME, Mode.CHARGE, Mode.BLUETOOTH))
         expanded = false
         refreshMedia()
         render()
@@ -579,6 +659,8 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         const val KEY_CHARGE = "charge"
         const val KEY_BLUETOOTH = "bluetooth"
         const val KEY_RECORD = "record"
+        const val KEY_CALL = "call"
+        const val KEY_CLOCK = "clock"
         const val KEY_WIDTH = "width"
         const val KEY_HEIGHT = "height"
         const val KEY_Y = "y"

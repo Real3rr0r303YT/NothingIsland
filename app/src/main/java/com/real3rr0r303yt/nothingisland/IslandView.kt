@@ -34,6 +34,7 @@ class IslandView(context: Context) : View(context) {
         fun onOpenApp()
         fun onVolume()
         fun onSwipeUp()
+        fun onChoice(index: Int)
         /** A swipe down beside the pill, where the status bar would have taken it. */
         fun onPullDown()
     }
@@ -48,6 +49,8 @@ class IslandView(context: Context) : View(context) {
     var volumeMax = 1
     var battery = 0
     var recordSince = 0L
+    var live: Live? = null
+    private val choiceRects = Array(3) { RectF() }
     /** Width of the idle pill, i.e. the camera area that compact content must leave free. */
     var cameraWidth = 0
     /** 0..1, fades content in while the pill morphs. */
@@ -102,6 +105,10 @@ class IslandView(context: Context) : View(context) {
                     nextRect.contains(e.x, e.y) -> { l.onNext(); return true }
                     volRect.contains(e.x, e.y) -> { l.onVolume(); return true }
                 }
+            }
+            if (mode == Mode.CALL || (mode == Mode.LIVE && expanded)) {
+                val i = choiceRects.indexOfFirst { it.contains(e.x, e.y) }
+                if (i >= 0) { l.onChoice(i); return true }
             }
             l.onTap()
             return true
@@ -164,12 +171,15 @@ class IslandView(context: Context) : View(context) {
         if (contentAlpha <= 0.02f) return
 
         canvas.saveLayerAlpha(0f, 0f, w, h, (contentAlpha * 255).toInt())
+        choiceRects.forEach { it.setEmpty() }
         when (mode) {
             Mode.ALERT -> alert?.let { drawAlert(canvas, it, w, h) }
             Mode.VOLUME -> drawLevel(canvas, ::speaker, "${volume * 100 / volumeMax.coerceAtLeast(1)}", volume, volumeMax, w, h)
             Mode.CHARGE -> drawLevel(canvas, ::bolt, "$battery", battery, 100, w, h)
             Mode.BLUETOOTH -> headset?.let { drawHeadset(canvas, it, w, h) }
             Mode.RECORD -> drawRecord(canvas, w, h)
+            Mode.CALL -> live?.let { drawCard(canvas, it, w) }
+            Mode.LIVE -> live?.let { if (expanded) drawCard(canvas, it, w) else drawLive(canvas, it, w, h) }
             Mode.MEDIA -> media?.let { if (expanded) drawPlayer(canvas, it, w, h) else drawMini(canvas, it, w, h) }
             Mode.IDLE -> Unit
         }
@@ -332,6 +342,72 @@ class IslandView(context: Context) : View(context) {
         c.drawText(t, rightEar(w) - mono.measureText(t) / 2, baseline(mono, h / 2), mono)
     }
 
+    // ---------- calls & clock ----------
+
+    private fun time(l: Live) =
+        if (l.base > 0) Island.liveTime(l.base, l.countDown, System.currentTimeMillis()) else l.fixed
+
+    private fun drawLive(c: Canvas, l: Live, w: Float, h: Float) {
+        icon(c, l.isCall, leftEar(w), h / 2, h * 0.26f)
+        val t = time(l)
+        mono.color = if (l.isCall) GREEN else Color.WHITE
+        c.drawText(t, rightEar(w) - mono.measureText(t) / 2, baseline(mono, h / 2), mono)
+        mono.color = Color.WHITE
+    }
+
+    /** Ringing call or alarm, and the opened timer or call: who, how long, and its buttons. */
+    private fun drawCard(c: Canvas, l: Live, w: Float) {
+        val pad = 14 * dp
+        val s = 46 * dp
+        val avatar = l.avatar
+        if (avatar != null) art(c, avatar, pad, pad, s, s / 2) else {
+            c.drawCircle(pad + s / 2, pad + s / 2, s / 2, chip)
+            icon(c, l.isCall, pad + s / 2, pad + s / 2, 11 * dp)
+        }
+        val tx = pad + s + 12 * dp
+        val t = time(l)
+        val tw = if (t.isEmpty()) 0f else big.measureText(t) + 8 * dp
+        val avail = w - tx - pad - tw
+        c.drawText(ellipsize(l.title, big, avail), tx, pad + 20 * dp, big)
+        c.drawText(ellipsize(l.text, body, avail), tx, pad + 39 * dp, body)
+        if (t.isNotEmpty()) c.drawText(t, w - pad - big.measureText(t), pad + 29 * dp, big)
+
+        val n = min(l.choices.size, choiceRects.size)
+        if (n == 0) return
+        val gap = 8 * dp
+        val bw = (w - 2 * pad - gap * (n - 1)) / n
+        val top = pad + s + 12 * dp
+        for (i in 0 until n) {
+            val choice = l.choices[i]
+            val r = choiceRects[i]
+            r.set(pad + i * (bw + gap), top, pad + i * (bw + gap) + bw, top + 40 * dp)
+            chip.color = when (choice.tone) { 1 -> GREEN; -1 -> RED; else -> CHIP }
+            c.drawRoundRect(r, 20 * dp, 20 * dp, chip)
+            val label = ellipsize(choice.label, body, bw - 12 * dp)
+            body.color = Color.WHITE
+            c.drawText(label, r.centerX() - body.measureText(label) / 2, baseline(body, r.centerY()), body)
+            body.color = 0xCCFFFFFF.toInt()
+        }
+        chip.color = CHIP
+    }
+
+    /** Green handset for calls, red clock face for timers and alarms. */
+    private fun icon(c: Canvas, call: Boolean, x: Float, y: Float, s: Float) {
+        if (call) {
+            stroke.color = GREEN
+            stroke.strokeWidth = s * 0.45f
+            tmp.set(x - s * 0.3f, y - s * 1.3f, x + s * 1.3f, y + s * 0.3f)
+            c.drawArc(tmp, 90f, 90f, false, stroke)
+        } else {
+            stroke.color = RED
+            c.drawCircle(x, y, s, stroke)
+            c.drawLine(x, y, x, y - s * 0.6f, stroke)
+            c.drawLine(x, y, x + s * 0.45f, y, stroke)
+        }
+        stroke.color = Color.WHITE
+        stroke.strokeWidth = 2 * dp
+    }
+
     // ---------- icons ----------
 
     private fun skip(c: Canvas, x: Float, y: Float, forward: Boolean) {
@@ -397,5 +473,7 @@ class IslandView(context: Context) : View(context) {
 
     companion object {
         const val RED = 0xFFD71921.toInt()
+        const val GREEN = 0xFF30D158.toInt()
+        private const val CHIP = 0xFF1C1C1C.toInt()
     }
 }

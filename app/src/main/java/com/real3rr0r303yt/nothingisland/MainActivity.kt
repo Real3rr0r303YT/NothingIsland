@@ -65,6 +65,8 @@ class MainActivity : Activity() {
         col.addView(toggle("Charging", IslandService.KEY_CHARGE))
         col.addView(toggle("Headphones (Bluetooth)", IslandService.KEY_BLUETOOTH))
         col.addView(toggle("Screen recording", IslandService.KEY_RECORD))
+        col.addView(toggle("Phone calls", IslandService.KEY_CALL))
+        col.addView(toggle("Timer, stopwatch, alarm", IslandService.KEY_CLOCK))
         col.addView(space())
 
         col.addView(label("03  FIT YOUR CAMERA", 12f, red = true))

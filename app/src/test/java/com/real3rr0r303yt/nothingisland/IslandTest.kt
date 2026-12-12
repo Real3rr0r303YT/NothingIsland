@@ -4,6 +4,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class IslandTest {
+    @Test fun liveClockAndButtons() {
+        assertEquals("0:30", Island.liveTime(base = 30_000, countDown = true, now = 0))
+        assertEquals("1:05", Island.liveTime(base = 0, countDown = false, now = 65_000))
+        assertEquals(1, Island.tone("Annehmen"))
+        assertEquals(-1, Island.tone("Hang up"))
+        assertEquals(0, Island.tone("+1 min"))
+        assertEquals(Mode.CALL, Island.pick(setOf(Mode.ALERT, Mode.CALL, Mode.LIVE)))
+    }
+
     @Test fun pickPrefersHighestRank() {
         assertEquals(Mode.IDLE, Island.pick(emptySet()))
         assertEquals(Mode.MEDIA, Island.pick(setOf(Mode.MEDIA)))

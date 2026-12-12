@@ -19,6 +19,8 @@ camera and morphs to show what's happening: music, volume, charging and notifica
 | Notification | Avatar, name, message, app icon, red outline | Tap opens the chat, swipe up hides it |
 | Headphones (AirPods, Nothing Ear/Buds, ...) | Pairing ping animation, device name, battery ring | Tap to hide |
 | Screen recording | Pulsing red dot, REC and a running timer | Stays until the recording stops |
+| Phone call | Caller, **Decline** / **Answer**; during the call a green handset with the duration | Tap the pill for **Hang up** |
+| Timer / stopwatch / alarm | Clock icon and the running time; a ringing alarm shows its buttons | Tap to open the card |
 | Volume / charging | 16-dot level bar | — |
 
 Every morph uses a springy overshoot, like a real island. Width, height and top offset are adjustable,
