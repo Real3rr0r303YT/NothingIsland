@@ -37,6 +37,12 @@ import android.view.KeyEvent
 import android.view.WindowManager
 import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.Chronometer
+import android.widget.FrameLayout
+import android.widget.TextView
 import java.util.function.Consumer
 
 /**
@@ -64,7 +70,8 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     /** Fake track while the preview runs, so every state can be seen without a player. */
     private var demoMedia: Media? = null
     private var ringing: Live? = null
-    private var ongoing: Live? = null
+    /** Running calls, timers and stopwatches; the newest one is shown. */
+    private val running = LinkedHashMap<String, Live>()
     private val expiry = mutableMapOf<Mode, Runnable>()
     private var expanded = false
     private var alertIntent: PendingIntent? = null
@@ -256,7 +263,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         v.mode = mode
         v.expanded = expanded
         val animated = mode == Mode.MEDIA || mode == Mode.BLUETOOTH || mode == Mode.RECORD || mode == Mode.CALL
-        v.live = if (mode == Mode.CALL) ringing else ongoing
+        v.live = if (mode == Mode.CALL) ringing else running.values.lastOrNull()
         if (animated) { if (!pulse.isStarted) pulse.start() } else pulse.cancel()
 
         val (tw, th) = targetSize(mode)
@@ -483,7 +490,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         val end = intent("android.declineIntent") ?: intent("android.hangUpIntent")
             ?: actions.firstOrNull { it.tone == -1 }?.intent
         val chrono = x.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER)
-        val rings = if (isCall) answer != null else n.fullScreenIntent != null && !chrono
+        val rings = if (isCall) answer != null else n.fullScreenIntent != null
         // Missed calls, reminders and the like are ordinary notifications.
         if (!rings && !sbn.isOngoing) { dropLive(sbn.key); return false }
 
@@ -494,16 +501,27 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
             )
             else -> actions.take(3)
         }
-        val title = x.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: appLabel(sbn.packageName)
+        // Clock apps draw the time themselves (custom views), so it is in none of the extras.
+        val drawn = if (chrono || isCall) null else readViews(n)
+        val app = appLabel(sbn.packageName)
+        val title = x.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: drawn?.label ?: app
         val text = x.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
+        val paused = !isCall && Island.isPaused(actions.map { it.label })
+        val short = x.getCharSequence("android.shortCriticalText") ?: ""
+        val fixed = listOf(short, drawn?.time ?: "", title, text).map { Island.timeIn(it) }.firstOrNull { it.isNotEmpty() } ?: ""
         val live = Live(
             key = sbn.key,
             isCall = isCall,
             title = title,
-            text = text.ifEmpty { if (rings && isCall) "Incoming call" else appLabel(sbn.packageName) },
-            base = if (chrono) n.`when` else if (isCall && !rings) sbn.postTime else 0,
-            countDown = x.getBoolean("android.chronometerCountDown"),
-            fixed = Regex("\\d{1,2}(:\\d\\d)+").find("$title $text")?.value ?: "",
+            text = text.ifEmpty { if (rings && isCall) "Incoming call" else app.takeIf { it != title } ?: "" },
+            base = when {
+                paused -> 0
+                chrono -> n.`when`
+                isCall && !rings -> sbn.postTime
+                else -> drawn?.base ?: 0
+            },
+            countDown = if (chrono) x.getBoolean("android.chronometerCountDown") else drawn?.countDown == true,
+            fixed = fixed,
             avatar = n.getLargeIcon()?.let { bitmap(it) },
             choices = choices,
             open = n.contentIntent,
@@ -513,8 +531,36 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         return true
     }
 
+    private class Drawn(var base: Long = 0, var countDown: Boolean = false, var time: String = "", var label: String? = null)
+
+    /** Inflates the notification's own layout and picks the chronometer (or time text) out of it. */
+    private fun readViews(n: Notification): Drawn? {
+        @Suppress("DEPRECATION")
+        val layouts = listOfNotNull(n.contentView, n.bigContentView, n.headsUpContentView)
+        val out = Drawn()
+        fun walk(v: View) {
+            if (v.visibility != View.VISIBLE) return
+            if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+            if (v is Chronometer && out.base == 0L) {
+                // Chronometer counts on the uptime clock; we keep wall-clock time.
+                out.base = System.currentTimeMillis() + (v.base - SystemClock.elapsedRealtime())
+                out.countDown = v.isCountDown
+            }
+            if (v is TextView && v !is Button && v.text.isNotBlank()) {
+                val t = Island.timeIn(v.text)
+                if (t.isNotEmpty()) { if (out.time.isEmpty()) out.time = t }
+                else if (out.label == null && v !is Chronometer) out.label = v.text.toString()
+            }
+        }
+        for (rv in layouts) {
+            runCatching { walk(rv.apply(this, FrameLayout(this))) }
+            if (out.base != 0L) break
+        }
+        return out
+    }
+
     private fun show(live: Live, rings: Boolean) {
-        if (rings) { ringing = live; active += Mode.CALL } else { ongoing = live; active += Mode.LIVE }
+        if (rings) { ringing = live; active += Mode.CALL } else { running[live.key] = live; active += Mode.LIVE }
         main.removeCallbacks(recordTick)
         main.post(recordTick)
         render()
@@ -523,7 +569,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     private fun dropLive(key: String, redraw: Boolean = true) {
         var changed = false
         if (ringing?.key == key) { ringing = null; active -= Mode.CALL; changed = true }
-        if (ongoing?.key == key) { ongoing = null; active -= Mode.LIVE; changed = true }
+        if (running.remove(key) != null) { if (running.isEmpty()) active -= Mode.LIVE; changed = true }
         if (changed && redraw) render()
     }
 
