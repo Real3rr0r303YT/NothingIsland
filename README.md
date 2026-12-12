@@ -11,18 +11,22 @@ camera and morphs to show what's happening: music, volume, charging and notifica
 | State | What you see | Interaction |
 |---|---|---|
 | Idle | Small black pill around the camera | — |
-| Music | Pulsing red dot + equalizer while something plays | Tap to expand: title, artist, progress, ⏮ ⏯ ⏭ |
-| Notification | App, title and text for 4.5 s | Tap opens it, long-press hides it |
-| Volume | 16-dot level bar when media volume changes | — |
-| Charging | Battery % with dot bar when you plug in | — |
+| Music (Spotify, YouTube Music, any player) | Album art on the left, red dot-matrix equalizer on the right | Tap to open the player |
+| Player | Art, artist, title, dotted red progress with time left, buttons: open app · ⏮ · ⏯ · ⏭ · volume | Swipe left/right for next/previous, swipe up to close |
+| TikTok, Instagram, browser audio | Same pill, even without a media session | ⏮ ⏯ ⏭ are sent as media keys |
+| Notification | Avatar, name, message, app icon, red outline | Tap opens the chat, swipe up hides it |
+| Headphones (AirPods, Nothing Ear/Buds, ...) | Pairing ping animation, device name, battery ring | Tap to hide |
+| Screen recording | Pulsing red dot, REC and a running timer | Stays until the recording stops |
+| Volume / charging | 16-dot level bar | — |
 
-Width, height and top offset are adjustable, so the pill fits any camera cutout. Every part can be switched off.
+Every morph uses a springy overshoot, like a real island. Width, height and top offset are adjustable,
+so the pill fits any camera cutout. Every part can be switched off.
 
 ## Install
 
 1. Download `NothingIsland-vX.Y.Z.apk` from [Releases](https://github.com/Real3rr0r303YT/NothingIsland/releases/latest)
    (or get it with [NothingStore](https://github.com/Real3rr0r303YT/NothingStore)).
-2. Open the app and grant **Draw over other apps** and **Notification access**.
+2. Open the app and grant **Draw over other apps**, **Notification access** and **Nearby devices** (for the headphone animation).
 3. Adjust the sliders until the pill sits on your camera.
 
 Android 8.0+ · tiny APK, no AndroidX, no Google libraries.
@@ -31,6 +35,7 @@ Android 8.0+ · tiny APK, no AndroidX, no Google libraries.
 
 - **No INTERNET permission**: nothing can leave your phone.
 - Notification access is used only to show the island and control the current media session. Nothing is stored.
+- Screen recording is detected with Android 15's recording callback, and on older versions from the recorder's own notification.
 
 ## Build
 
@@ -43,7 +48,8 @@ Push a tag like `v1.0.0` and GitHub Actions publishes the APK and `SHA256SUMS.tx
 ## Notes
 
 - The island does not appear on the lock screen (Android does not allow overlays there).
-- Release APKs are signed with the CI debug key, so uninstall before installing a new version.
+- From v1.1.0 releases are signed with a fixed release key, so updates install over the old version. Coming from v1.0.0, uninstall once.
+- Headphone battery shows when the headset reports it to Android; not every model does.
 
 ## Support
 

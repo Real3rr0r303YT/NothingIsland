@@ -4,14 +4,22 @@ import android.animation.ValueAnimator
 import android.app.ActivityOptions
 import android.app.Notification
 import android.app.PendingIntent
+import android.bluetooth.BluetoothClass
+import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.PixelFormat
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.Icon
 import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
@@ -25,9 +33,11 @@ import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.WindowManager
 import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
+import java.util.function.Consumer
 
 /**
  * The system keeps this listener bound while notification access is granted,
@@ -55,6 +65,8 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     private var expanded = false
     private var alertIntent: PendingIntent? = null
     private var lastVolume = -1
+    private var recordKey: String? = null
+    private var recordByCallback = false
 
     private var sessions: MediaSessionManager? = null
     private var controller: MediaController? = null
@@ -62,7 +74,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     private val tick = object : Runnable {
         override fun run() {
             refreshMedia()
-            if (controller?.playbackState?.state == PlaybackState.STATE_PLAYING) main.postDelayed(this, 1000)
+            if (Mode.MEDIA in active) main.postDelayed(this, 1000)
         }
     }
 
@@ -76,14 +88,33 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         pickController(list ?: emptyList())
     }
 
+    /** Catches audio without a media session (TikTok, Instagram, browsers). */
+    private val playbackCallback = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) = refreshMedia()
+    }
+
+    private val recordingCallback = Consumer<Int> { state ->
+        recordByCallback = state == WindowManager.SCREEN_RECORDING_STATE_VISIBLE
+        setRecording(recordByCallback)
+    }
+
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             when (i.action) {
-                VOLUME_CHANGED -> onVolume()
+                VOLUME_CHANGED -> onVolumeChanged()
                 Intent.ACTION_POWER_CONNECTED -> if (prefs.getBoolean(KEY_CHARGE, true)) {
                     view?.battery = getSystemService(BatteryManager::class.java)
                         .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
                     flash(Mode.CHARGE, 3000)
+                }
+                BluetoothDevice.ACTION_ACL_CONNECTED -> onHeadset(i)
+                BATTERY_LEVEL_CHANGED -> {
+                    val level = i.getIntExtra(EXTRA_BATTERY_LEVEL, -1)
+                    val hs = view?.headset
+                    if (level >= 0 && hs != null && Mode.BLUETOOTH in active) {
+                        view?.headset = hs.copy(battery = level)
+                        view?.invalidate()
+                    }
                 }
             }
         }
@@ -99,9 +130,12 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         val filter = IntentFilter().apply {
             addAction(VOLUME_CHANGED)
             addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+            addAction(BATTERY_LEVEL_CHANGED)
         }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, RECEIVER_EXPORTED)
         else registerReceiver(receiver, filter)
+        audio.registerAudioPlaybackCallback(playbackCallback, main)
 
         val cn = ComponentName(this, IslandService::class.java)
         sessions = getSystemService(MediaSessionManager::class.java).also {
@@ -109,10 +143,13 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
             pickController(it.getActiveSessions(cn))
         }
         attach()
+        // A recorder may already be running when we start.
+        runCatching { activeNotifications?.forEach { checkRecording(it, posted = true) } }
     }
 
     override fun onListenerDisconnected() {
         runCatching { unregisterReceiver(receiver) }
+        if (::audio.isInitialized) audio.unregisterAudioPlaybackCallback(playbackCallback)
         sessions?.removeOnActiveSessionsChangedListener(sessionsListener)
         controller?.unregisterCallback(mediaCallback)
         controller = null
@@ -153,6 +190,11 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
             wm.addView(v, params)
             view = v
             lp = params
+            // Android 15+: the system tells us when the screen (and so our pill) is being recorded.
+            if (Build.VERSION.SDK_INT >= 35) {
+                val state = wm.addScreenRecordingCallback(mainExecutor, recordingCallback)
+                recordingCallback.accept(state)
+            }
             render()
         } catch (e: RuntimeException) {
             // Overlay permission was revoked in between; MainActivity pokes us again later.
@@ -162,6 +204,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     private fun detach() {
         morph?.cancel()
         pulse.cancel()
+        if (Build.VERSION.SDK_INT >= 35 && view != null) runCatching { wm.removeScreenRecordingCallback(recordingCallback) }
         view?.let { runCatching { wm.removeView(it) } }
         view = null
         lp = null
@@ -170,17 +213,18 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     private fun targetSize(mode: Mode): Pair<Int, Int> {
         val w0 = dp(prefs.getInt(KEY_WIDTH, 110))
         val h0 = dp(prefs.getInt(KEY_HEIGHT, 34))
-        val full = resources.displayMetrics.widthPixels - dp(24)
+        val full = (resources.displayMetrics.widthPixels - dp(20)).coerceAtMost(dp(420))
         return when (mode) {
-            Mode.ALERT -> full to dp(80)
-            Mode.VOLUME -> (w0 + dp(170)).coerceAtMost(full) to h0
-            Mode.CHARGE -> (w0 + dp(170)).coerceAtMost(full) to h0
-            Mode.MEDIA -> if (expanded) full to dp(172) else (w0 + dp(90)).coerceAtMost(full) to h0
+            Mode.ALERT -> full to dp(74)
+            Mode.BLUETOOTH -> full to dp(72)
+            Mode.VOLUME, Mode.CHARGE -> (w0 + dp(170)).coerceAtMost(full) to h0
+            Mode.RECORD -> (w0 + dp(110)).coerceAtMost(full) to h0
+            Mode.MEDIA -> if (expanded) full to dp(196) else (w0 + dp(100)).coerceAtMost(full) to h0
             Mode.IDLE -> w0 to h0
         }
     }
 
-    /** Recomputes the mode and morphs the pill to its new size. */
+    /** Recomputes the mode and morphs the pill to its new size with a springy overshoot. */
     private fun render() {
         val v = view ?: return
         val params = lp ?: return
@@ -189,7 +233,8 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         val changed = mode != v.mode || expanded != v.expanded
         v.mode = mode
         v.expanded = expanded
-        if (mode == Mode.MEDIA && !expanded) { if (!pulse.isStarted) pulse.start() } else pulse.cancel()
+        val animated = mode == Mode.MEDIA || mode == Mode.BLUETOOTH || mode == Mode.RECORD
+        if (animated) { if (!pulse.isStarted) pulse.start() } else pulse.cancel()
 
         val (tw, th) = targetSize(mode)
         if (params.width == tw && params.height == th) { v.contentAlpha = 1f; v.invalidate(); return }
@@ -198,15 +243,15 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         morph?.cancel()
         if (changed) v.contentAlpha = 0f
         morph = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 380
-            interpolator = OvershootInterpolator(0.9f)
+            duration = 420
+            interpolator = OvershootInterpolator(1.1f)
             addUpdateListener { a ->
                 val f = a.animatedValue as Float
                 val p = lp ?: return@addUpdateListener
                 p.width = Island.lerp(sw, tw, f).coerceAtLeast(1)
                 p.height = Island.lerp(sh, th, f).coerceAtLeast(1)
                 view?.let {
-                    it.contentAlpha = ((a.animatedFraction - 0.4f) / 0.6f).coerceIn(0f, 1f)
+                    it.contentAlpha = ((a.animatedFraction - 0.35f) / 0.65f).coerceIn(0f, 1f)
                     runCatching { wm.updateViewLayout(it, p) }
                     it.invalidate()
                 }
@@ -226,7 +271,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
 
     // ---------- sources ----------
 
-    private fun onVolume() {
+    private fun onVolumeChanged() {
         if (!prefs.getBoolean(KEY_VOLUME, true)) return
         val cur = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
         if (cur == lastVolume) return // the broadcast also fires for other streams
@@ -234,6 +279,47 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         view?.volume = cur
         view?.volumeMax = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         flash(Mode.VOLUME, 2000)
+    }
+
+    private fun onHeadset(i: Intent) {
+        if (!prefs.getBoolean(KEY_BLUETOOTH, true)) return
+        @Suppress("DEPRECATION")
+        val device = i.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE) ?: return
+        try {
+            // Only headphones and speakers (AirPods, Nothing Ear/Buds, ...), not watches or cars.
+            if (device.bluetoothClass?.majorDeviceClass != BluetoothClass.Device.Major.AUDIO_VIDEO) return
+            view?.headset = Headset(device.name ?: "Headphones")
+        } catch (e: SecurityException) {
+            return // BLUETOOTH_CONNECT not granted yet
+        }
+        flash(Mode.BLUETOOTH, 4000)
+    }
+
+    private fun setRecording(on: Boolean, since: Long = System.currentTimeMillis()) {
+        if (!prefs.getBoolean(KEY_RECORD, true)) return
+        if (on && Mode.RECORD !in active) {
+            view?.recordSince = since
+            active += Mode.RECORD
+            render()
+        } else if (!on && active.remove(Mode.RECORD)) {
+            render()
+        }
+    }
+
+    private fun checkRecording(sbn: StatusBarNotification, posted: Boolean): Boolean {
+        val n = sbn.notification
+        val title = n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+        if (posted && Island.isScreenRecording(n.channelId, title, sbn.isOngoing)) {
+            recordKey = sbn.key
+            setRecording(true, sbn.postTime)
+            return true
+        }
+        if (!posted && sbn.key == recordKey) {
+            recordKey = null
+            if (!recordByCallback) setRecording(false)
+            return true
+        }
+        return false
     }
 
     private fun pickController(list: List<MediaController>) {
@@ -246,31 +332,52 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     }
 
     private fun refreshMedia() {
+        if (!::prefs.isInitialized) return
+        val media = currentMedia()
+        if (media == null || !prefs.getBoolean(KEY_MEDIA, true)) {
+            if (active.remove(Mode.MEDIA)) render()
+            return
+        }
+        view?.media = media
+        val added = active.add(Mode.MEDIA)
+        main.removeCallbacks(tick)
+        main.postDelayed(tick, 1000)
+        if (added) render() else view?.invalidate()
+    }
+
+    /** The playing session (Spotify, YouTube Music, ...), or a generic entry when audio plays without one. */
+    private fun currentMedia(): Media? {
         val c = controller
         val state = c?.playbackState
         val meta = c?.metadata
         val playing = state?.state == PlaybackState.STATE_PLAYING
-        if (c == null || meta == null || !prefs.getBoolean(KEY_MEDIA, true) || (!playing && !expanded)) {
-            if (active.remove(Mode.MEDIA)) render()
-            return
+        if (c != null && meta != null && (playing || expanded)) {
+            var pos = state?.position ?: 0L
+            if (playing && state != null) {
+                pos += ((SystemClock.elapsedRealtime() - state.lastPositionUpdateTime) * state.playbackSpeed).toLong()
+            }
+            val dur = meta.getLong(MediaMetadata.METADATA_KEY_DURATION)
+            return Media(
+                title = meta.getString(MediaMetadata.METADATA_KEY_TITLE)
+                    ?: meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE) ?: "",
+                artist = meta.getString(MediaMetadata.METADATA_KEY_ARTIST)
+                    ?: meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST) ?: appLabel(c.packageName),
+                playing = playing,
+                position = pos.coerceIn(0L, if (dur > 0) dur else Long.MAX_VALUE),
+                duration = dur,
+                art = meta.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                    ?: meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                    ?: meta.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON),
+            )
         }
-        var pos = state?.position ?: 0L
-        if (playing && state != null) {
-            pos += ((SystemClock.elapsedRealtime() - state.lastPositionUpdateTime) * state.playbackSpeed).toLong()
-        }
-        val title = meta.getString(MediaMetadata.METADATA_KEY_TITLE)
-            ?: meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE) ?: ""
-        val artist = meta.getString(MediaMetadata.METADATA_KEY_ARTIST)
-            ?: meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST) ?: ""
-        val dur = meta.getLong(MediaMetadata.METADATA_KEY_DURATION)
-        view?.media = Media(title, artist, playing, pos.coerceIn(0L, if (dur > 0) dur else Long.MAX_VALUE), dur)
-        val added = active.add(Mode.MEDIA)
-        if (playing) { main.removeCallbacks(tick); main.postDelayed(tick, 1000) }
-        if (added) render() else view?.invalidate()
+        if (audio.isMusicActive) return Media("Now playing", "Audio", playing = true, position = 0, duration = 0, controllable = false)
+        return null
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        if (!::prefs.isInitialized || !prefs.getBoolean(KEY_ALERTS, true)) return
+        if (!::prefs.isInitialized) return
+        if (checkRecording(sbn, posted = true)) return
+        if (!prefs.getBoolean(KEY_ALERTS, true)) return
         val n = sbn.notification
         if (sbn.packageName == packageName || sbn.isOngoing ||
             (n.flags and Notification.FLAG_GROUP_SUMMARY) != 0 ||
@@ -278,13 +385,30 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         ) return
         val title = n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: return
         val text = n.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
-        showAlert(Alert(appLabel(sbn.packageName), title, text), n.contentIntent)
+        val avatar = n.getLargeIcon()?.let { bitmap(it) }
+        val appIcon = runCatching { bitmap(packageManager.getApplicationIcon(sbn.packageName)) }.getOrNull()
+        showAlert(Alert(appLabel(sbn.packageName), title, text, avatar, appIcon), n.contentIntent)
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        if (::prefs.isInitialized) checkRecording(sbn, posted = false)
     }
 
     private fun showAlert(alert: Alert, intent: PendingIntent?) {
         view?.alert = alert
         alertIntent = intent
-        flash(Mode.ALERT, 4500)
+        flash(Mode.ALERT, 5000)
+    }
+
+    private fun bitmap(icon: Icon): Bitmap? = runCatching { icon.loadDrawable(this)?.let { bitmap(it) } }.getOrNull()
+
+    private fun bitmap(d: Drawable): Bitmap {
+        if (d is BitmapDrawable && d.bitmap != null) return d.bitmap
+        val size = dp(64)
+        val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        d.setBounds(0, 0, size, size)
+        d.draw(Canvas(b))
+        return b
     }
 
     private fun appLabel(pkg: String): String = try {
@@ -295,7 +419,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
 
     override fun onSharedPreferenceChanged(p: SharedPreferences, key: String?) {
         when {
-            key == KEY_TEST -> showAlert(Alert(getString(R.string.app_name), "Hello from the island", "Tap to dismiss · long-press to hide"), null)
+            key == KEY_TEST -> showAlert(Alert(getString(R.string.app_name), "Hello from the island", "Tap to open · swipe up to hide"), null)
             !p.getBoolean(KEY_ENABLED, true) -> detach()
             view == null -> attach()
             else -> {
@@ -315,26 +439,52 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
                 active -= Mode.ALERT
                 render()
             }
-            Mode.MEDIA -> { expanded = !expanded; render() }
+            Mode.MEDIA -> { expanded = !expanded; refreshMedia(); render() }
+            Mode.BLUETOOTH, Mode.VOLUME, Mode.CHARGE -> onSwipeUp()
             else -> Unit
         }
     }
 
     override fun onLongPress() {
-        active.removeAll(listOf(Mode.ALERT, Mode.VOLUME, Mode.CHARGE))
+        if (view?.mode == Mode.MEDIA && !expanded) { expanded = true; render() } else onSwipeUp()
+    }
+
+    override fun onSwipeUp() {
+        active.removeAll(listOf(Mode.ALERT, Mode.VOLUME, Mode.CHARGE, Mode.BLUETOOTH))
         expanded = false
         refreshMedia()
         render()
     }
 
-    override fun onPrev() { controller?.transportControls?.skipToPrevious() }
-
-    override fun onPlayPause() {
-        val tc = controller?.transportControls ?: return
-        if (controller?.playbackState?.state == PlaybackState.STATE_PLAYING) tc.pause() else tc.play()
+    private fun mediaKey(code: Int) {
+        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
     }
 
-    override fun onNext() { controller?.transportControls?.skipToNext() }
+    private fun session() = controller?.takeIf { view?.media?.controllable == true }
+
+    override fun onPrev() {
+        session()?.transportControls?.skipToPrevious() ?: mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+    }
+
+    override fun onPlayPause() {
+        val c = session() ?: return mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+        if (c.playbackState?.state == PlaybackState.STATE_PLAYING) c.transportControls.pause() else c.transportControls.play()
+    }
+
+    override fun onNext() {
+        session()?.transportControls?.skipToNext() ?: mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
+    }
+
+    override fun onOpenApp() {
+        session()?.sessionActivity?.let { send(it) }
+        expanded = false
+        render()
+    }
+
+    override fun onVolume() {
+        audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_SAME, AudioManager.FLAG_SHOW_UI)
+    }
 
     private fun send(pi: PendingIntent) {
         try {
@@ -346,7 +496,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
                 pi.send()
             }
         } catch (e: PendingIntent.CanceledException) {
-            // The app withdrew its notification; nothing to open.
+            // The app withdrew it; nothing to open.
         }
     }
 
@@ -357,12 +507,16 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         const val KEY_MEDIA = "media"
         const val KEY_VOLUME = "volume"
         const val KEY_CHARGE = "charge"
+        const val KEY_BLUETOOTH = "bluetooth"
+        const val KEY_RECORD = "record"
         const val KEY_WIDTH = "width"
         const val KEY_HEIGHT = "height"
         const val KEY_Y = "y"
         const val KEY_TEST = "test"
         const val KEY_POKE = "poke"
-        // shortcut: undocumented but long-standing system broadcast; swap for a ContentObserver if a ROM drops it.
+        // shortcut: undocumented but long-standing system broadcasts; swap for public APIs if a ROM drops them.
         private const val VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
+        private const val BATTERY_LEVEL_CHANGED = "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED"
+        private const val EXTRA_BATTERY_LEVEL = "android.bluetooth.device.extra.BATTERY_LEVEL"
     }
 }

@@ -1,11 +1,15 @@
 package com.real3rr0r303yt.nothingisland
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.text.TextPaint
 import android.text.TextUtils
@@ -13,6 +17,8 @@ import android.util.TypedValue
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
+import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
@@ -25,6 +31,9 @@ class IslandView(context: Context) : View(context) {
         fun onPrev()
         fun onPlayPause()
         fun onNext()
+        fun onOpenApp()
+        fun onVolume()
+        fun onSwipeUp()
     }
 
     var listener: Listener? = null
@@ -32,12 +41,14 @@ class IslandView(context: Context) : View(context) {
     var expanded = false
     var media: Media? = null
     var alert: Alert? = null
+    var headset: Headset? = null
     var volume = 0
     var volumeMax = 1
     var battery = 0
+    var recordSince = 0L
     /** 0..1, fades content in while the pill morphs. */
     var contentAlpha = 1f
-    /** Free-running phase for the red dot and equalizer. */
+    /** Free-running 0..1 phase for dots, rings and pulses. */
     var pulse = 0f
 
     private val dm = resources.displayMetrics
@@ -46,17 +57,30 @@ class IslandView(context: Context) : View(context) {
     private val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0x2EFFFFFF; style = Paint.Style.STROKE; strokeWidth = dp
     }
+    private val redLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = RED; style = Paint.Style.STROKE; strokeWidth = 2 * dp
+    }
     private val red = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = RED }
     private val white = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
     private val dim = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x40FFFFFF }
-    private val big = text(15f, true, Color.WHITE)
-    private val body = text(12f, false, 0xCCFFFFFF.toInt())
-    private val small = text(10f, false, 0x99FFFFFF.toInt())
+    private val chip = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1C1C1C.toInt() }
+    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = 2 * dp; strokeCap = Paint.Cap.ROUND
+    }
+    private val big = text(16f, true, Color.WHITE, Typeface.SANS_SERIF)
+    private val body = text(12f, false, 0xCCFFFFFF.toInt(), Typeface.SANS_SERIF)
+    private val small = text(11f, false, 0x99FFFFFF.toInt(), Typeface.SANS_SERIF)
+    private val mono = text(12f, true, Color.WHITE, Typeface.MONOSPACE)
+    private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
+    private val openRect = RectF()
     private val prevRect = RectF()
     private val playRect = RectF()
     private val nextRect = RectF()
+    private val volRect = RectF()
     private val path = Path()
+    private val tmp = RectF()
+    private val matrix = Matrix()
 
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent) = true
@@ -65,9 +89,11 @@ class IslandView(context: Context) : View(context) {
             val l = listener ?: return true
             if (mode == Mode.MEDIA && expanded) {
                 when {
+                    openRect.contains(e.x, e.y) -> { l.onOpenApp(); return true }
                     prevRect.contains(e.x, e.y) -> { l.onPrev(); return true }
                     playRect.contains(e.x, e.y) -> { l.onPlayPause(); return true }
                     nextRect.contains(e.x, e.y) -> { l.onNext(); return true }
+                    volRect.contains(e.x, e.y) -> { l.onVolume(); return true }
                 }
             }
             l.onTap()
@@ -77,12 +103,22 @@ class IslandView(context: Context) : View(context) {
         override fun onLongPress(e: MotionEvent) {
             listener?.onLongPress()
         }
+
+        override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
+            val l = listener ?: return false
+            if (abs(vx) > abs(vy) && mode == Mode.MEDIA) {
+                if (vx < 0) l.onNext() else l.onPrev()
+            } else if (vy < 0) {
+                l.onSwipeUp()
+            }
+            return true
+        }
     })
 
-    private fun text(sp: Float, bold: Boolean, color: Int) = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+    private fun text(sp: Float, bold: Boolean, color: Int, face: Typeface) = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         this.color = color
         textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, dm)
-        typeface = Typeface.create(Typeface.MONOSPACE, if (bold) Typeface.BOLD else Typeface.NORMAL)
+        typeface = Typeface.create(face, if (bold) Typeface.BOLD else Typeface.NORMAL)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean = gestures.onTouchEvent(event) || true
@@ -90,26 +126,137 @@ class IslandView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
-        val r = min(h / 2f, 30 * dp)
+        val r = min(h / 2f, 32 * dp)
         canvas.drawRoundRect(0f, 0f, w, h, r, r, bg)
-        canvas.drawRoundRect(dp / 2, dp / 2, w - dp / 2, h - dp / 2, r, r, outline)
+        val border = if (mode == Mode.ALERT || mode == Mode.RECORD) redLine else outline
+        val inset = border.strokeWidth / 2
+        canvas.drawRoundRect(inset, inset, w - inset, h - inset, r, r, border)
         if (contentAlpha <= 0.02f) return
 
         canvas.saveLayerAlpha(0f, 0f, w, h, (contentAlpha * 255).toInt())
         when (mode) {
             Mode.ALERT -> alert?.let { drawAlert(canvas, it, w, h) }
-            Mode.VOLUME -> drawLevel(canvas, "VOL", volume, volumeMax, w, h)
-            Mode.CHARGE -> drawLevel(canvas, "$battery%", battery, 100, w, h)
-            Mode.MEDIA -> media?.let { if (expanded) drawMediaFull(canvas, it, w, h) else drawMediaMini(canvas, w, h) }
+            Mode.VOLUME -> drawLevel(canvas, ::speaker, "", volume, volumeMax, w, h)
+            Mode.CHARGE -> drawLevel(canvas, ::bolt, "$battery%", battery, 100, w, h)
+            Mode.BLUETOOTH -> headset?.let { drawHeadset(canvas, it, w, h) }
+            Mode.RECORD -> drawRecord(canvas, w, h)
+            Mode.MEDIA -> media?.let { if (expanded) drawPlayer(canvas, it, w, h) else drawMini(canvas, it, w, h) }
             Mode.IDLE -> Unit
         }
         canvas.restore()
     }
 
-    private fun drawLevel(c: Canvas, label: String, level: Int, max: Int, w: Float, h: Float) {
+    // ---------- media ----------
+
+    private fun drawMini(c: Canvas, m: Media, w: Float, h: Float) {
+        val s = h * 0.66f
+        val left = (h - s) / 2
+        art(c, m.art, left + 2 * dp, (h - s) / 2, s, s * 0.3f)
+        waveform(c, w - h * 0.5f - 26 * dp, h / 2, 26 * dp, h * 0.5f, m.playing)
+    }
+
+    private fun drawPlayer(c: Canvas, m: Media, w: Float, h: Float) {
+        val pad = 18 * dp
+        val artSize = 54 * dp
+        art(c, m.art, pad, pad, artSize, 12 * dp)
+        val tx = pad + artSize + 12 * dp
+        val avail = w - tx - pad - 34 * dp
+        c.drawText(ellipsize(m.artist.ifEmpty { "Now playing" }, body, avail), tx, pad + 20 * dp, body)
+        c.drawText(ellipsize(m.title.ifEmpty { "Audio" }, big, avail), tx, pad + 44 * dp, big)
+        waveform(c, w - pad - 22 * dp, pad + 12 * dp, 22 * dp, 16 * dp, m.playing)
+
+        // progress: elapsed · dotted red track with a white knob · remaining
+        val py = pad + artSize + 22 * dp
+        val left = Island.clock(m.position)
+        val right = Island.remaining(m.position, m.duration)
+        c.drawText(left, pad, py + 4 * dp, mono)
+        val rw = mono.measureText(right)
+        c.drawText(right, w - pad - rw, py + 4 * dp, mono)
+        val x0 = pad + mono.measureText("00:00") + 8 * dp
+        val x1 = w - pad - rw - 10 * dp
+        val frac = if (m.duration > 0) (m.position.toFloat() / m.duration).coerceIn(0f, 1f) else 0f
+        val knob = x0 + (x1 - x0) * frac
+        var x = x0
+        while (x <= x1) {
+            c.drawCircle(x, py, 1.3f * dp, if (x <= knob) red else dim)
+            x += 5 * dp
+        }
+        if (m.duration > 0) c.drawCircle(knob, py, 5 * dp, white)
+
+        // controls: open app · prev · play/pause · next · volume
+        val cy = h - pad - 20 * dp
+        val slots = 5
+        val step = (w - 2 * pad) / slots
+        val rects = arrayOf(openRect, prevRect, playRect, nextRect, volRect)
+        for (i in 0 until slots) {
+            val cx = pad + step * (i + 0.5f)
+            val rad = 21 * dp
+            rects[i].set(cx - step / 2, cy - rad - 6 * dp, cx + step / 2, cy + rad + 6 * dp)
+            c.drawCircle(cx, cy, rad, if (i == 2) white else chip)
+            when (i) {
+                0 -> { tmp.set(cx - 7 * dp, cy - 7 * dp, cx + 7 * dp, cy + 7 * dp); c.drawRoundRect(tmp, 3 * dp, 3 * dp, stroke); c.drawCircle(cx + 7 * dp, cy - 7 * dp, 3 * dp, red) }
+                1 -> skip(c, cx, cy, forward = false)
+                2 -> if (m.playing) {
+                    c.drawRoundRect(cx - 6 * dp, cy - 8 * dp, cx - 2 * dp, cy + 8 * dp, dp, dp, bg)
+                    c.drawRoundRect(cx + 2 * dp, cy - 8 * dp, cx + 6 * dp, cy + 8 * dp, dp, dp, bg)
+                } else triangle(c, cx - 4 * dp, cy, 12 * dp, true, bg)
+                3 -> skip(c, cx, cy, forward = true)
+                4 -> speaker(c, cx - 2 * dp, cy, 8 * dp)
+            }
+        }
+    }
+
+    /** Dot-matrix equalizer: columns of red dots that bounce while playing. */
+    private fun waveform(c: Canvas, x: Float, cy: Float, width: Float, height: Float, playing: Boolean) {
+        val cols = 5
+        val rows = 4
+        val gap = width / (cols - 1)
+        val rad = min(gap, height / rows) * 0.28f
+        for (i in 0 until cols) {
+            val lvl = if (playing) 1 + ((0.5f + 0.5f * sin(pulse * 12.566f + i * 1.7f)) * (rows - 1)).toInt() else 1
+            for (j in 0 until rows) {
+                val y = cy + height / 2 - j * (height / (rows - 1))
+                c.drawCircle(x + i * gap, y, rad, if (j < lvl) red else dim)
+            }
+        }
+    }
+
+    private fun art(c: Canvas, bmp: Bitmap?, x: Float, y: Float, size: Float, radius: Float) {
+        tmp.set(x, y, x + size, y + size)
+        if (bmp == null) {
+            c.drawRoundRect(tmp, radius, radius, chip)
+            c.drawCircle(x + size / 2, y + size / 2, size * 0.12f, red)
+            return
+        }
+        val shader = BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        val scale = size / min(bmp.width, bmp.height)
+        matrix.setScale(scale, scale)
+        matrix.postTranslate(x - (bmp.width * scale - size) / 2, y - (bmp.height * scale - size) / 2)
+        shader.setLocalMatrix(matrix)
+        bitmapPaint.shader = shader
+        c.drawRoundRect(tmp, radius, radius, bitmapPaint)
+        bitmapPaint.shader = null
+    }
+
+    // ---------- alerts & status ----------
+
+    private fun drawAlert(c: Canvas, a: Alert, w: Float, h: Float) {
+        val pad = 14 * dp
+        val s = h - pad * 2
+        val avatar = a.avatar ?: a.appIcon
+        if (avatar != null) art(c, avatar, pad, pad, s, s / 2) else { c.drawCircle(pad + s / 2, h / 2, s / 2, chip); c.drawCircle(pad + s / 2, h / 2, 5 * dp, red) }
+        val tx = pad + s + 12 * dp
+        val iconSize = 20 * dp
+        val avail = w - tx - pad - iconSize - 10 * dp
+        c.drawText(ellipsize(a.title, big, avail), tx, h / 2 - 2 * dp, big)
+        c.drawText(ellipsize(a.text.ifEmpty { a.app }, body, avail), tx, h / 2 + 16 * dp, body)
+        a.appIcon?.let { if (a.avatar != null) art(c, it, w - pad - iconSize - 4 * dp, (h - iconSize) / 2, iconSize, iconSize / 2) }
+    }
+
+    private fun drawLevel(c: Canvas, icon: (Canvas, Float, Float, Float) -> Unit, label: String, level: Int, max: Int, w: Float, h: Float) {
         val pad = h / 2
-        c.drawCircle(pad, h / 2, h * 0.12f, red)
-        c.drawText(label, pad + h * 0.35f, baseline(body, h / 2), body)
+        icon(c, pad + 2 * dp, h / 2, h * 0.22f)
+        if (label.isNotEmpty()) c.drawText(label, pad + h * 0.45f, baseline(mono, h / 2), mono)
         val count = 16
         val lit = Island.dots(level, max, count)
         val radius = h * 0.075f
@@ -121,63 +268,52 @@ class IslandView(context: Context) : View(context) {
         }
     }
 
-    private fun drawMediaMini(c: Canvas, w: Float, h: Float) {
+    private fun drawHeadset(c: Canvas, hs: Headset, w: Float, h: Float) {
+        val pad = 16 * dp
+        val cx = pad + 22 * dp
+        val cy = h / 2
+        // two rings that grow and fade out, like a pairing ping
+        for (k in 0 until 2) {
+            val f = (pulse + k * 0.5f) % 1f
+            redLine.alpha = ((1 - f) * 255).toInt()
+            c.drawCircle(cx, cy, 14 * dp + f * 14 * dp, redLine)
+        }
+        redLine.alpha = 255
+        headphones(c, cx, cy, 11 * dp)
+        val tx = cx + 34 * dp
+        val avail = w - tx - pad - 60 * dp
+        c.drawText(ellipsize(hs.name, big, avail), tx, cy - 2 * dp, big)
+        c.drawText("Connected", tx, cy + 16 * dp, small)
+        if (hs.battery >= 0) {
+            val bx = w - pad - 22 * dp
+            stroke.alpha = 70
+            c.drawCircle(bx, cy, 16 * dp, stroke)
+            stroke.alpha = 255
+            tmp.set(bx - 16 * dp, cy - 16 * dp, bx + 16 * dp, cy + 16 * dp)
+            c.drawArc(tmp, -90f, 3.6f * hs.battery, false, stroke)
+            val t = "${hs.battery}"
+            c.drawText(t, bx - small.measureText(t) / 2, baseline(small, cy), small)
+        }
+    }
+
+    private fun drawRecord(c: Canvas, w: Float, h: Float) {
         val pad = h / 2
-        val s = 0.8f + 0.2f * sin(pulse * 6.283f)
+        val s = 0.75f + 0.25f * sin(pulse * 6.283f)
         c.drawCircle(pad, h / 2, h * 0.16f * s, red)
-        // four bouncing bars on the right
-        val bw = h * 0.08f
-        for (i in 0 until 4) {
-            val amp = 0.25f + 0.2f * (1 + sin(pulse * 6.283f * 2 + i * 1.3f))
-            val bh = h * amp
-            val x = w - pad - (3 - i) * bw * 2f
-            c.drawRoundRect(x - bw / 2, h / 2 - bh / 2, x + bw / 2, h / 2 + bh / 2, bw, bw, white)
-        }
+        val secs = if (recordSince > 0) (System.currentTimeMillis() - recordSince) / 1000 else 0
+        val t = String.format(java.util.Locale.ROOT, "%02d:%02d", secs / 60, secs % 60)
+        c.drawText(t, w - pad - mono.measureText(t), baseline(mono, h / 2), mono)
+        c.drawText("REC", pad + h * 0.35f, baseline(small, h / 2), small)
     }
 
-    private fun drawMediaFull(c: Canvas, m: Media, w: Float, h: Float) {
-        val pad = 22 * dp
-        val avail = w - pad * 2 - 18 * dp
-        c.drawCircle(pad + 4 * dp, pad + 2 * dp, 4 * dp, red)
-        c.drawText(ellipsize(m.title, big, avail), pad + 18 * dp, pad + 8 * dp, big)
-        c.drawText(ellipsize(m.artist, body, avail), pad + 18 * dp, pad + 28 * dp, body)
+    // ---------- icons ----------
 
-        // progress
-        val py = pad + 52 * dp
-        val frac = if (m.duration > 0) (m.position.toFloat() / m.duration).coerceIn(0f, 1f) else 0f
-        c.drawRoundRect(pad, py - dp, w - pad, py + dp, dp, dp, dim)
-        c.drawRoundRect(pad, py - dp, pad + (w - 2 * pad) * frac, py + dp, dp, dp, white)
-        c.drawText(Island.clock(m.position), pad, py + 16 * dp, small)
-        val end = Island.clock(m.duration)
-        c.drawText(end, w - pad - small.measureText(end), py + 16 * dp, small)
-
-        // controls
-        val cy = h - pad - 8 * dp
-        val size = 22 * dp
-        val cx = w / 2
-        val gap = 70 * dp
-        prevRect.set(cx - gap - size, cy - size, cx - gap + size, cy + size)
-        playRect.set(cx - size, cy - size, cx + size, cy + size)
-        nextRect.set(cx + gap - size, cy - size, cx + gap + size, cy + size)
-        drawSkip(c, cx - gap, cy, forward = false)
-        c.drawCircle(cx, cy, 18 * dp, white)
-        if (m.playing) {
-            c.drawRect(cx - 6 * dp, cy - 7 * dp, cx - 2 * dp, cy + 7 * dp, bg)
-            c.drawRect(cx + 2 * dp, cy - 7 * dp, cx + 6 * dp, cy + 7 * dp, bg)
-        } else {
-            triangle(c, cx - 4 * dp, cy, 11 * dp, forward = true, paint = bg)
-        }
-        drawSkip(c, cx + gap, cy, forward = true)
-    }
-
-    private fun drawSkip(c: Canvas, x: Float, y: Float, forward: Boolean) {
+    private fun skip(c: Canvas, x: Float, y: Float, forward: Boolean) {
         val s = 8 * dp
         val dir = if (forward) 1 else -1
         triangle(c, x - dir * s * 0.6f, y, s, forward, white)
-        c.drawRect(
-            min(x + dir * s * 0.5f, x + dir * s * 0.75f), y - s * 0.7f,
-            maxOf(x + dir * s * 0.5f, x + dir * s * 0.75f), y + s * 0.7f, white,
-        )
+        val bx = x + dir * s * 0.6f
+        c.drawRect(min(bx, bx + dir * 2.5f * dp), y - s * 0.7f, max(bx, bx + dir * 2.5f * dp), y + s * 0.7f, white)
     }
 
     private fun triangle(c: Canvas, x: Float, y: Float, s: Float, forward: Boolean, paint: Paint) {
@@ -190,14 +326,37 @@ class IslandView(context: Context) : View(context) {
         c.drawPath(path, paint)
     }
 
-    private fun drawAlert(c: Canvas, a: Alert, w: Float, h: Float) {
-        val pad = 20 * dp
-        val left = pad + 16 * dp
-        val avail = w - left - pad
-        c.drawCircle(pad + 3 * dp, h / 2, 4 * dp, red)
-        c.drawText(ellipsize(a.app.uppercase(), small, avail), left, pad + 2 * dp, small)
-        c.drawText(ellipsize(a.title, big, avail), left, pad + 22 * dp, big)
-        c.drawText(ellipsize(a.text, body, avail), left, pad + 40 * dp, body)
+    private fun speaker(c: Canvas, x: Float, y: Float, s: Float) {
+        path.reset()
+        path.moveTo(x - s, y - s * 0.35f)
+        path.lineTo(x - s * 0.45f, y - s * 0.35f)
+        path.lineTo(x + s * 0.2f, y - s)
+        path.lineTo(x + s * 0.2f, y + s)
+        path.lineTo(x - s * 0.45f, y + s * 0.35f)
+        path.lineTo(x - s, y + s * 0.35f)
+        path.close()
+        c.drawPath(path, white)
+        tmp.set(x, y - s * 0.7f, x + s * 1.1f, y + s * 0.7f)
+        c.drawArc(tmp, -50f, 100f, false, stroke)
+    }
+
+    private fun bolt(c: Canvas, x: Float, y: Float, s: Float) {
+        path.reset()
+        path.moveTo(x + s * 0.2f, y - s)
+        path.lineTo(x - s * 0.5f, y + s * 0.15f)
+        path.lineTo(x, y + s * 0.15f)
+        path.lineTo(x - s * 0.2f, y + s)
+        path.lineTo(x + s * 0.5f, y - s * 0.15f)
+        path.lineTo(x, y - s * 0.15f)
+        path.close()
+        c.drawPath(path, red)
+    }
+
+    private fun headphones(c: Canvas, x: Float, y: Float, s: Float) {
+        tmp.set(x - s, y - s, x + s, y + s)
+        c.drawArc(tmp, 180f, 180f, false, stroke)
+        c.drawRoundRect(x - s - 2 * dp, y - 1 * dp, x - s + 4 * dp, y + s * 0.9f, 2 * dp, 2 * dp, white)
+        c.drawRoundRect(x + s - 4 * dp, y - 1 * dp, x + s + 2 * dp, y + s * 0.9f, 2 * dp, 2 * dp, white)
     }
 
     private fun ellipsize(s: String, p: TextPaint, avail: Float): String =

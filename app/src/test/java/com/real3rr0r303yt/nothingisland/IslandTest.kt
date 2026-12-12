@@ -31,4 +31,23 @@ class IslandTest {
         assertEquals(200, Island.lerp(100, 300, 0.5f))
         assertEquals(300, Island.lerp(100, 300, 1f))
     }
+
+    @Test fun recordingAndHeadsetBeatMedia() {
+        assertEquals(Mode.RECORD, Island.pick(setOf(Mode.MEDIA, Mode.RECORD)))
+        assertEquals(Mode.BLUETOOTH, Island.pick(setOf(Mode.MEDIA, Mode.RECORD, Mode.BLUETOOTH)))
+    }
+
+    @Test fun remainingTime() {
+        assertEquals("-1:15", Island.remaining(29_000, 104_000))
+        assertEquals("-0:00", Island.remaining(200_000, 104_000))
+        assertEquals("--:--", Island.remaining(0, 0))
+    }
+
+    @Test fun detectsScreenRecorderNotification() {
+        assertEquals(true, Island.isScreenRecording("screen_record", null, true))
+        assertEquals(true, Island.isScreenRecording("x", "Bildschirmaufnahme läuft", true))
+        assertEquals(true, Island.isScreenRecording(null, "Recording screen", true))
+        assertEquals(false, Island.isScreenRecording("screen_record", "Recording screen", false))
+        assertEquals(false, Island.isScreenRecording("chat", "New message", true))
+    }
 }

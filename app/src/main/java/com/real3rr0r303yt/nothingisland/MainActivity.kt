@@ -1,7 +1,10 @@
 package com.real3rr0r303yt.nothingisland
 
 import android.app.Activity
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.content.SharedPreferences
 import android.graphics.Color
 import android.graphics.Typeface
@@ -23,6 +26,7 @@ class MainActivity : Activity() {
     private lateinit var prefs: SharedPreferences
     private lateinit var overlayRow: Button
     private lateinit var accessRow: Button
+    private lateinit var btRow: Button
     private val dp get() = resources.displayMetrics.density
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -35,14 +39,18 @@ class MainActivity : Activity() {
         }
 
         col.addView(label("NOTHING ISLAND", 26f, bold = true))
-        col.addView(label("A live island around your camera: music, volume, charging and notifications.", 13f, grey = true))
+        col.addView(label("A live island around your camera: music, notifications, headphones, screen recording, volume and charging.", 13f, grey = true))
         col.addView(space())
 
         col.addView(label("01  SETUP", 12f, red = true))
         overlayRow = button { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
         accessRow = button { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+        btRow = button {
+            if (Build.VERSION.SDK_INT >= 31) requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 1)
+        }
         col.addView(overlayRow)
         col.addView(accessRow)
+        col.addView(btRow)
         col.addView(space())
 
         col.addView(label("02  SHOW", 12f, red = true))
@@ -51,6 +59,8 @@ class MainActivity : Activity() {
         col.addView(toggle("Notifications", IslandService.KEY_ALERTS))
         col.addView(toggle("Volume bar", IslandService.KEY_VOLUME))
         col.addView(toggle("Charging", IslandService.KEY_CHARGE))
+        col.addView(toggle("Headphones (Bluetooth)", IslandService.KEY_BLUETOOTH))
+        col.addView(toggle("Screen recording", IslandService.KEY_RECORD))
         col.addView(space())
 
         col.addView(label("03  FIT YOUR CAMERA", 12f, red = true))
@@ -61,20 +71,31 @@ class MainActivity : Activity() {
 
         col.addView(button("TEST NOTIFICATION") { prefs.edit().putLong(IslandService.KEY_TEST, System.nanoTime()).apply() })
         col.addView(space())
-        col.addView(label("Tap: open / expand · Long-press: hide · 100% offline, no internet permission · GPL-3.0", 11f, grey = true))
+        col.addView(label("Tap: open / expand · Swipe left/right: next/previous · Swipe up: hide · 100% offline, no internet permission · GPL-3.0", 11f, grey = true))
 
         setContentView(ScrollView(this).apply { addView(col) })
     }
 
     override fun onResume() {
         super.onResume()
+        refreshStatus()
+    }
+
+    private fun refreshStatus() {
         val overlay = Settings.canDrawOverlays(this)
         val access = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
             ?.contains(packageName) == true
         overlayRow.text = (if (overlay) "●  " else "○  ") + "Draw over other apps"
         accessRow.text = (if (access) "●  " else "○  ") + "Notification access (music + alerts)"
+        val bt = Build.VERSION.SDK_INT < 31 || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        btRow.text = (if (bt) "●  " else "○  ") + "Nearby devices (headphone animation)"
         // Lets a running service attach once both permissions are there.
         prefs.edit().putLong(IslandService.KEY_POKE, System.nanoTime()).apply()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        refreshStatus()
     }
 
     private fun label(text: String, sp: Float, bold: Boolean = false, grey: Boolean = false, red: Boolean = false) =
