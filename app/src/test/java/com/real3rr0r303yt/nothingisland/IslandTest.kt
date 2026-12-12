@@ -19,7 +19,8 @@ class IslandTest {
 
     @Test fun dotsRoundUpAndClamp() {
         assertEquals(0, Island.dots(0, 15, 16))
-        assertEquals(1, Island.dots(1, 15, 16))
+        assertEquals(2, Island.dots(1, 15, 16)) // 16/15 rounds up
+        assertEquals(1, Island.dots(1, 100, 16))
         assertEquals(16, Island.dots(15, 15, 16))
         assertEquals(8, Island.dots(50, 100, 16))
         assertEquals(0, Island.dots(5, 0, 16))
