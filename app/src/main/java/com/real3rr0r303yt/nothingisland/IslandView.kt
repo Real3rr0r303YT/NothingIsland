@@ -527,77 +527,113 @@ class IslandView(context: Context) : View(context) {
 
     // ---------- unlock & control ----------
 
-    /** A green ring closes around a check while the padlock's shackle lifts. */
+    // Reused every frame: no allocations while the unlock animates.
+    private val ringPaint = Paint(stroke).apply { color = GREEN }
+    private val glyphPaint = Paint(stroke).apply { strokeWidth = 3 * dp }
+    private val measure = android.graphics.PathMeasure()
+    private val part = Path()
+
+    private fun seg(t: Float, from: Float, to: Float) = ((t - from) / (to - from)).coerceIn(0f, 1f)
+    private fun easeOut(t: Float) = 1 - (1 - t) * (1 - t) * (1 - t)
+    private fun easeInOut(t: Float) = if (t < 0.5f) 4 * t * t * t else 1 - (2 - 2 * t).let { it * it * it } / 2
+    /** Ends a little past 1 and settles back: the soft spring Apple uses. */
+    private fun spring(t: Float): Float { val u = t - 1; return 1 + 2.70158f * u * u * u + 1.70158f * u * u }
+    private fun mix(a: Int, b: Int, f: Float) = Color.argb(
+        255,
+        (Color.red(a) + (Color.red(b) - Color.red(a)) * f).toInt(),
+        (Color.green(a) + (Color.green(b) - Color.green(a)) * f).toInt(),
+        (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * f).toInt(),
+    )
+
+    /** Draws the first [k] (0..1) of the current [path]. */
+    private fun drawPart(c: Canvas, k: Float, paint: Paint) {
+        if (k <= 0f) return
+        measure.setPath(path, false)
+        part.reset()
+        measure.getSegment(0f, measure.length * k, part, true)
+        c.drawPath(part, paint)
+    }
+
+    /** Milliseconds since unlock, minus the moment the morph keeps the content faded out. */
+    private fun unlockMs() = (System.currentTimeMillis() - unlockSince - 120).toFloat()
+
+    /** The padlock pops in, its shackle springs open, then a green ring closes around a check. */
     private fun drawPadlock(c: Canvas, w: Float, h: Float) {
-        val p = ((System.currentTimeMillis() - unlockSince) / 700f).coerceIn(0f, 1f)
+        val t = unlockMs()
+        val pop = spring(seg(t, 0f, 380f))
+        val open = spring(seg(t, 120f, 620f))
+        val ring = easeInOut(seg(t, 60f, 700f))
+        val check = easeOut(seg(t, 620f, 920f))
         val lx = leftEar(w)
-        val s = h * 0.2f
+        val s = h * 0.2f * (0.55f + 0.45f * pop)
         val cy = h / 2 + s * 0.35f
         c.drawRoundRect(lx - s, cy - s * 0.2f, lx + s, cy + s * 1.1f, s * 0.25f, s * 0.25f, white)
         // shackle: lifts and swings open
-        val lift = s * 0.55f * p
+        val lift = s * 0.55f * open
         tmp.set(lx - s * 0.65f, cy - s * 1.3f - lift, lx + s * 0.65f, cy + s * 0.1f - lift)
-        c.save(); c.rotate(-25f * p, lx - s * 0.65f, cy - lift)
+        c.save(); c.rotate(-25f * open, lx - s * 0.65f, cy - lift)
         c.drawArc(tmp, 180f, 180f, false, stroke)
         c.drawLine(tmp.left, tmp.centerY(), tmp.left, cy - lift * 0.4f, stroke)
         c.restore()
         val rx = rightEar(w)
-        val rad = h * 0.3f
+        val rad = h * 0.3f * (0.85f + 0.15f * spring(seg(t, 560f, 900f)))
         tmp.set(rx - rad, h / 2 - rad, rx + rad, h / 2 + rad)
-        val ring = Paint(stroke).apply { color = GREEN }
-        c.drawArc(tmp, -90f, 360f * p, false, ring)
-        if (p >= 1f) {
-            path.reset()
-            path.moveTo(rx - rad * 0.45f, h / 2)
-            path.lineTo(rx - rad * 0.1f, h / 2 + rad * 0.35f)
-            path.lineTo(rx + rad * 0.5f, h / 2 - rad * 0.35f)
-            c.drawPath(path, ring)
-        }
+        ringPaint.alpha = (seg(t, 0f, 160f) * 255).toInt()
+        c.drawArc(tmp, -90f, 360f * ring, false, ringPaint)
+        ringPaint.alpha = 255
+        path.reset()
+        path.moveTo(rx - rad * 0.45f, h / 2)
+        path.lineTo(rx - rad * 0.1f, h / 2 + rad * 0.35f)
+        path.lineTo(rx + rad * 0.5f, h / 2 - rad * 0.35f)
+        drawPart(c, check, ringPaint)
     }
 
     /**
-     * Face ID, like the iPhone: the square island shows the face glyph while it "looks", then the
-     * corners turn green and the face becomes a check mark.
+     * Face ID, like the iPhone: the brackets pop in and breathe while the face is "looked at",
+     * then everything blends to green, the face melts away and a check draws itself in.
      */
     private fun drawFace(c: Canvas, w: Float, h: Float) {
-        val p = ((System.currentTimeMillis() - unlockSince) / 1100f).coerceIn(0f, 1f)
+        val t = unlockMs()
+        val appear = spring(seg(t, 0f, 420f))
+        val breathe = sin(seg(t, 80f, 620f) * Math.PI.toFloat()) * 0.06f
+        val green = easeInOut(seg(t, 560f, 800f))
+        val settle = spring(seg(t, 560f, 960f))
+        val faceLeft = 1 - easeOut(seg(t, 560f, 760f))
+        val check = easeOut(seg(t, 660f, 980f))
         val cx = w / 2
         val cy = h / 2
-        val done = p > 0.55f
-        val scan = if (done) 1f else 1f + 0.06f * sin(p * 40f)
-        val half = min(w, h) * 0.26f * scan
+        val half = min(w, h) * 0.26f * (0.7f + 0.3f * appear) * (1 + breathe) * (1 - 0.08f * settle)
         val arm = half * 0.42f
-        val glyph = Paint(stroke).apply { strokeWidth = 3 * dp; color = if (done) GREEN else Color.WHITE }
-        // four corner brackets
+        val bend = arm * 0.5f
+        glyphPaint.color = mix(Color.WHITE, GREEN, green)
+        glyphPaint.alpha = (seg(t, 0f, 140f) * 255).toInt()
+        // four rounded corner brackets
         for (sx in intArrayOf(-1, 1)) for (sy in intArrayOf(-1, 1)) {
             val x = cx + sx * half
             val y = cy + sy * half
-            c.drawLine(x, y, x - sx * arm, y, glyph)
-            c.drawLine(x, y, x, y - sy * arm, glyph)
-        }
-        val face = ((0.65f - p) / 0.1f).coerceIn(0f, 1f)
-        if (face > 0f) {
-            glyph.alpha = (face * 255).toInt()
-            c.drawLine(cx - half * 0.38f, cy - half * 0.3f, cx - half * 0.38f, cy - half * 0.1f, glyph)
-            c.drawLine(cx + half * 0.38f, cy - half * 0.3f, cx + half * 0.38f, cy - half * 0.1f, glyph)
-            c.drawLine(cx, cy - half * 0.3f, cx, cy + half * 0.12f, glyph)
-            c.drawLine(cx, cy + half * 0.12f, cx - half * 0.1f, cy + half * 0.12f, glyph)
-            tmp.set(cx - half * 0.42f, cy - half * 0.05f, cx + half * 0.42f, cy + half * 0.5f)
-            c.drawArc(tmp, 30f, 120f, false, glyph)
-            glyph.alpha = 255
-        }
-        if (p > 0.6f) {
-            // the check draws itself in
-            val k = ((p - 0.6f) / 0.25f).coerceIn(0f, 1f)
             path.reset()
-            path.moveTo(cx - half * 0.45f, cy + half * 0.02f)
-            path.lineTo(cx - half * 0.1f, cy + half * 0.36f)
-            path.lineTo(cx + half * 0.5f, cy - half * 0.32f)
-            val pm = android.graphics.PathMeasure(path, false)
-            val part = Path()
-            pm.getSegment(0f, pm.length * k, part, true)
-            c.drawPath(part, glyph)
+            path.moveTo(x - sx * arm, y)
+            path.lineTo(x - sx * bend, y)
+            path.quadTo(x, y, x, y - sy * bend)
+            path.lineTo(x, y - sy * arm)
+            c.drawPath(path, glyphPaint)
         }
+        if (faceLeft > 0f) {
+            val f = half * (0.8f + 0.2f * faceLeft)
+            glyphPaint.alpha = (faceLeft * glyphPaint.alpha).toInt()
+            c.drawLine(cx - f * 0.38f, cy - f * 0.3f, cx - f * 0.38f, cy - f * 0.1f, glyphPaint)
+            c.drawLine(cx + f * 0.38f, cy - f * 0.3f, cx + f * 0.38f, cy - f * 0.1f, glyphPaint)
+            c.drawLine(cx, cy - f * 0.3f, cx, cy + f * 0.12f, glyphPaint)
+            c.drawLine(cx, cy + f * 0.12f, cx - f * 0.1f, cy + f * 0.12f, glyphPaint)
+            tmp.set(cx - f * 0.42f, cy - f * 0.05f, cx + f * 0.42f, cy + f * 0.5f)
+            c.drawArc(tmp, 30f, 120f, false, glyphPaint)
+        }
+        glyphPaint.alpha = 255
+        path.reset()
+        path.moveTo(cx - half * 0.45f, cy + half * 0.02f)
+        path.lineTo(cx - half * 0.1f, cy + half * 0.36f)
+        path.lineTo(cx + half * 0.5f, cy - half * 0.32f)
+        drawPart(c, check, glyphPaint)
     }
 
     private var downX = 0f

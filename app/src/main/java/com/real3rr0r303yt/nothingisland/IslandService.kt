@@ -61,8 +61,9 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     private lateinit var audio: AudioManager
     private var view: IslandView? = null
     private var lp: WindowManager.LayoutParams? = null
-    // Touches go to an invisible pill-sized window; the drawn window stays screen-wide and never
-    // changes its width, so a resize can't show the old frame at a new spot (the island jumped sideways).
+    // With the accessibility layer, touches go to an invisible pill-sized window and the drawn window
+    // stays screen-wide, so a resize can't show the old frame at a new spot (the island jumped sideways).
+    // A normal overlay can't do that (Android dims see-through overlays to 80 %), so it keeps one window.
     private var touch: View? = null
     private var tp: WindowManager.LayoutParams? = null
     private var morph: ValueAnimator? = null
@@ -244,17 +245,20 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
-        val params = layout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
         // As wide as the pill: beside it the status bar keeps its touches.
-        val tparams = layout(w, 0)
-        val t = View(host ?: this).apply { setOnTouchListener { _, ev -> forwardTouch(ev) } }
+        val params = if (host != null) layout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+        else layout(w, 0)
         try {
             wm.addView(v, params)
             view = v
             lp = params
-            wm.addView(t, tparams)
-            touch = t
-            tp = tparams
+            if (host != null) {
+                val tparams = layout(w, 0)
+                val t = View(host).apply { setOnTouchListener { _, ev -> forwardTouch(ev) } }
+                wm.addView(t, tparams)
+                touch = t
+                tp = tparams
+            }
             // Android 15+: the system tells us when the screen (and so our pill) is being recorded.
             if (Build.VERSION.SDK_INT >= 35) {
                 val state = wm.addScreenRecordingCallback(mainExecutor, recordingCallback)
@@ -320,23 +324,29 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         val (tw, th) = targetSize(mode)
         splitTo(if (hidden || expanded) null else Island.second(active, mode))
         // The idle pill takes touches too (hold for the control card, pull for quick settings).
-        val tch = tp
-        val flags = tch?.let { if (hidden) it.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-            else it.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv() }
+        val tv: View = touch ?: v
+        val tl = tp ?: params
+        val flags = if (hidden) tl.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        else tl.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
         val sw = v.pillW.toInt()
         val sh = v.pillH.toInt()
         // Hidden for a game: shrink the screen-wide window too, so no strip of the game loses its touches.
-        val vw = if (hidden) 1 else WindowManager.LayoutParams.MATCH_PARENT
-        if (params.width != vw) { params.width = vw; runCatching { wm.updateViewLayout(v, params) } }
-        if (tch != null && flags != null && flags != tch.flags) { tch.flags = flags; touch?.let { runCatching { wm.updateViewLayout(it, tch) } } }
+        if (touch != null) {
+            val vw = if (hidden) 1 else WindowManager.LayoutParams.MATCH_PARENT
+            if (params.width != vw) { params.width = vw; runCatching { wm.updateViewLayout(v, params) } }
+        }
+        if (flags != tl.flags) { tl.flags = flags; runCatching { wm.updateViewLayout(tv, tl) } }
         if (sw == tw && sh == th) {
             fitWidth()
             v.contentAlpha = 1f; v.invalidate(); return
         }
         morph?.cancel()
         if (changed) v.contentAlpha = 0f
-        // Only the height grows while morphing; the top stays put, so nothing jumps.
-        if (th + dp(8) > params.height) { params.height = th + dp(8); runCatching { wm.updateViewLayout(v, params) } }
+        // Only the height grows while morphing; the top stays put. A single overlay window grows to full width too.
+        var relayout = false
+        if (touch == null && params.width != WindowManager.LayoutParams.MATCH_PARENT) { params.width = WindowManager.LayoutParams.MATCH_PARENT; relayout = true }
+        if (th + dp(8) > params.height) { params.height = th + dp(8); relayout = true }
+        if (relayout) runCatching { wm.updateViewLayout(v, params) }
         morph = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 420
             interpolator = OvershootInterpolator(1.1f)
@@ -370,8 +380,8 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
 
     /** The window is as wide as the pill, plus room on both sides (pill stays centred) while a bubble shows. */
     private fun fitWidth() {
-        val t = touch ?: return
-        val p = tp ?: return
+        val t = touch ?: view ?: return
+        val p = tp ?: lp ?: return
         if (morph?.isRunning == true) return
         val want = wantWidth()
         val tall = (view?.pillH?.toInt() ?: 0) + dp(8)
@@ -531,6 +541,8 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     }
 
     private fun unlocked() {
+        // Android often sends "unlocked" twice in a row; a second one would restart the animation mid-way.
+        if (Mode.UNLOCK in active && System.currentTimeMillis() - (view?.unlockSince ?: 0L) < 2000) return
         view?.faceUnlock = Island.faceUnlock(
             // a biometric is set up but no fingerprint: that is the face
             hasFace = Build.VERSION.SDK_INT >= 30 && runCatching {
