@@ -124,7 +124,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
                 VOLUME_CHANGED -> onVolumeChanged()
                 Intent.ACTION_USER_PRESENT -> if (prefs.getBoolean(KEY_UNLOCK, true)) {
                     view?.unlockSince = System.currentTimeMillis()
-                    flash(Mode.UNLOCK, 1500)
+                    flash(Mode.UNLOCK, 1700)
                 }
                 Intent.ACTION_POWER_CONNECTED -> if (prefs.getBoolean(KEY_CHARGE, true)) {
                     view?.battery = getSystemService(BatteryManager::class.java)
@@ -256,7 +256,8 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
             Mode.CALL -> full to dp(128)
             Mode.CONTROL -> full to dp(220)
             Mode.TORCH -> (w0 + dp(84)).coerceAtMost(full) to h0
-            Mode.UNLOCK -> (w0 + dp(84)).coerceAtMost(full) to h0
+            // Face ID: the island turns into a square while it checks, like on the iPhone.
+            Mode.UNLOCK -> dp(112) to dp(112)
             Mode.LIVE -> if (expanded) full to dp(128) else (w0 + dp(96)).coerceAtMost(full) to h0
             // Compact states keep the camera in the middle and add one "ear" on each side.
             Mode.VOLUME, Mode.CHARGE, Mode.RECORD -> (w0 + dp(84)).coerceAtMost(full) to h0
@@ -422,7 +423,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     /** Plays every state once: volume, charging, headphones, recording, music, player, notification. */
     private fun preview() {
         val steps = listOf<Pair<Long, () -> Unit>>(
-            0L to { view?.unlockSince = System.currentTimeMillis(); flash(Mode.UNLOCK, 1500) },
+            0L to { view?.unlockSince = System.currentTimeMillis(); flash(Mode.UNLOCK, 1700) },
             1700L to { view?.volume = 9; view?.volumeMax = 15; flash(Mode.VOLUME, 1800) },
             2600L to { view?.battery = 80; flash(Mode.CHARGE, 1800) },
             4400L to { view?.headset = Headset("AirPods 4", 80); flash(Mode.BLUETOOTH, 3000) },
@@ -663,7 +664,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
 
     override fun onLongPress() {
         val v = view ?: return
-        if (v.mode == Mode.CALL) return
+        if (v.mode == Mode.CALL || !prefs.getBoolean(KEY_TORCH, true)) return
         v.hasTorch = torchId != null
         v.control = if (torchOn) torchValue() else 0f
         active += Mode.CONTROL
@@ -698,7 +699,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
             torchOn = enabled
             // Like iOS: a lit flashlight stays in the island, however it was switched on.
             view?.let { if (enabled && Mode.CONTROL !in active) it.control = torchValue() }
-            if (enabled) active += Mode.TORCH else active -= Mode.TORCH
+            if (enabled && prefs.getBoolean(KEY_TORCH, true)) active += Mode.TORCH else active -= Mode.TORCH
             render()
         }
     }
@@ -807,6 +808,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         const val KEY_CLOCK = "clock"
         const val KEY_GAMING = "gaming"
         const val KEY_UNLOCK = "unlock"
+        const val KEY_TORCH = "torch"
         const val KEY_WIDTH = "width"
         const val KEY_HEIGHT = "height"
         const val KEY_Y = "y"

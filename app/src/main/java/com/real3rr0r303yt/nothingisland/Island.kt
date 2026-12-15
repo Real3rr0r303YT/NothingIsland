@@ -46,6 +46,25 @@ object Island {
     /** Short events beat recording, recording beats media, media beats idle. */
     fun pick(active: Set<Mode>): Mode = active.maxByOrNull { it.rank } ?: Mode.IDLE
 
+    /** Publishers and games whose apps do not declare the game category. */
+    private val gamePrefixes = listOf(
+        "com.supercell.", "com.roblox.", "com.mojang.", "com.tencent.ig", "com.pubg.", "com.activision.",
+        "com.miHoYo.", "com.HoYoverse.", "com.epicgames.", "com.innersloth.", "com.king.", "com.dts.freefire",
+        "com.garena.", "com.ea.", "com.gameloft.", "com.kiloo.", "com.outfit7.", "com.mobile.legends",
+        "com.riotgames.", "com.netease.", "com.nianticlabs.", "com.ketchapp.", "com.rovio.", "com.playrix.",
+    )
+
+    fun isGamePackage(pkg: String): Boolean = gamePrefixes.any { pkg.startsWith(it, ignoreCase = true) }
+
+    /** Native libraries of game engines (Unity, Unreal, Godot, Cocos, Roblox, Supercell's engine). */
+    private val engineLibs = setOf(
+        "libunity.so", "libil2cpp.so", "libue4.so", "libunreal.so", "libgodot_android.so",
+        "libcocos2dcpp.so", "libcocos2djs.so", "libroblox.so", "libg.so", "libgdx.so", "libgame.so",
+    )
+
+    fun isEngineLib(entry: String): Boolean =
+        entry.startsWith("lib/") && entry.substringAfterLast('/').lowercase() in engineLibs
+
     /** 0..1 to a torch strength 1..[max]; 0 means off (the first few percent of the arc). */
     fun torchLevel(v: Float, max: Int): Int = if (v < 0.04f) 0 else (v * max).roundToInt().coerceIn(1, max.coerceAtLeast(1))
 

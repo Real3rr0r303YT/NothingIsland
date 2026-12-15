@@ -15,11 +15,11 @@ camera and morphs to show what's happening: music, volume, charging and notifica
 | Idle | Small black pill around the camera | Hold for the control card, pull down for quick settings |
 | Flashlight (hold the island) | Like the iPhone: a lamp throws a dot-matrix light cone | Swipe up/down for strength, left/right to narrow or widen the cone (picture only: Android cannot steer the beam), tap for on/off |
 | Flashlight on | Torch icon and strength ring stay in the island, however it was switched on | Tap to open the card |
-| Unlock | Padlock opens while a green ring closes around a check | — |
+| Unlock | Face ID style: the island turns into a square, the face glyph looks, then turns into a green check | Can be switched off |
 | Any compact state | Only the pill takes touches; beside it the status bar works as usual | Pull down on the pill to open quick settings |
-| Gaming mode | The island hides while a game is in front (only a ringing call still shows) | Switch it off in the app |
-| Music (Spotify, YouTube Music, any player) | Album art on the left, red dot-matrix equalizer on the right | Tap to open the player |
-| Player | Art, artist, title, dotted red progress with time left, buttons: open app · ⏮ · ⏯ · ⏭ · volume | Swipe left/right for next/previous, swipe up to close |
+| Gaming mode | The island hides while a game is in front (only a ringing call still shows). Games are found by their category, their publisher (Supercell, Roblox, ...) or a game engine inside the APK (Unity, Unreal, Godot, ...) | Switch it off in the app |
+| Music (Spotify, YouTube Music, any player) | Album art on the left, a waveform in the cover's own colour on the right, like the iPhone | Tap to open the player |
+| Player | Cover, title, artist, coloured waveform, thin progress bar with elapsed and remaining time, ⏮ ⏯ ⏭ plus open app and volume | Swipe left/right for next/previous, swipe up to close |
 | TikTok, Instagram, browser audio | Same pill, even without a media session | ⏮ ⏯ ⏭ are sent as media keys |
 | Notification | Avatar, name, message, app icon, red outline | Tap opens the chat, swipe up hides it |
 | Headphones (AirPods, Nothing Ear/Buds, ...) | Pairing ping animation, device name, battery ring | Tap to hide |

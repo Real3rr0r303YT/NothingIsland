@@ -6,6 +6,17 @@ import org.junit.Test
 class IslandTest {
 
     @Test
+    fun spotsGamesThatHideIt() {
+        assertEquals(true, Island.isGamePackage("com.supercell.brawlstars"))
+        assertEquals(true, Island.isGamePackage("com.roblox.client"))
+        assertEquals(false, Island.isGamePackage("com.spotify.music"))
+        assertEquals(true, Island.isEngineLib("lib/arm64-v8a/libunity.so"))
+        assertEquals(true, Island.isEngineLib("lib/arm64-v8a/libroblox.so"))
+        assertEquals(false, Island.isEngineLib("assets/libunity.so"))
+        assertEquals(false, Island.isEngineLib("lib/arm64-v8a/libspotify.so"))
+    }
+
+    @Test
     fun torchFollowsTheArc() {
         assertEquals(0, Island.torchLevel(0f, 5))
         assertEquals(1, Island.torchLevel(0.1f, 5))

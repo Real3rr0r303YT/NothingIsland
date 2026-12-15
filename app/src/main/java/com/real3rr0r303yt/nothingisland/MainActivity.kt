@@ -68,7 +68,8 @@ class MainActivity : Activity() {
         col.addView(toggle("Phone calls", IslandService.KEY_CALL))
         col.addView(toggle("Timer, stopwatch, alarm", IslandService.KEY_CLOCK))
         col.addView(toggle("Gaming mode (hide while playing)", IslandService.KEY_GAMING))
-        col.addView(toggle("Unlock animation", IslandService.KEY_UNLOCK))
+        col.addView(toggle("Unlock animation (Face ID style)", IslandService.KEY_UNLOCK))
+        col.addView(toggle("Flashlight (hold the island)", IslandService.KEY_TORCH))
         col.addView(space())
 
         col.addView(label("03  FIT YOUR CAMERA", 12f, red = true))

@@ -35,12 +35,32 @@ class IslandAccess : AccessibilityService() {
         if (game != gaming) { gaming = game; onGame?.invoke() }
     }
 
-    private fun isGame(pkg: String): Boolean = try {
-        val ai = packageManager.getApplicationInfo(pkg, 0)
-        @Suppress("DEPRECATION")
-        ai.category == ApplicationInfo.CATEGORY_GAME || ai.flags and ApplicationInfo.FLAG_IS_GAME != 0
-    } catch (e: Exception) {
-        false
+    private val known = HashMap<String, Boolean>()
+
+    /**
+     * Many games (Brawl Stars, Roblox, ...) never tell Android they are games, so besides the
+     * game category we look for a game engine inside the APK. The answer is cached per app.
+     */
+    private fun isGame(pkg: String): Boolean = known.getOrPut(pkg) {
+        try {
+            val ai = packageManager.getApplicationInfo(pkg, 0)
+            @Suppress("DEPRECATION")
+            ai.category == ApplicationInfo.CATEGORY_GAME || ai.flags and ApplicationInfo.FLAG_IS_GAME != 0 ||
+                Island.isGamePackage(pkg) || hasEngine(ai)
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private fun hasEngine(ai: ApplicationInfo): Boolean {
+        val apks = listOfNotNull(ai.sourceDir) + ai.splitSourceDirs.orEmpty()
+        return apks.any { apk ->
+            runCatching {
+                java.util.zip.ZipFile(apk).use { zip ->
+                    zip.entries().asSequence().any { Island.isEngineLib(it.name) }
+                }
+            }.getOrDefault(false)
+        }
     }
 
     override fun onInterrupt() = Unit

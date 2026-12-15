@@ -214,77 +214,100 @@ class IslandView(context: Context) : View(context) {
 
     // ---------- media ----------
 
+    /** Like the iPhone: cover on the left, a waveform in the cover's own colour on the right. */
     private fun drawMini(c: Canvas, m: Media, w: Float, h: Float) {
         val s = h * 0.66f
-        art(c, m.art, leftEar(w) - s / 2, (h - s) / 2, s, s * 0.3f)
+        art(c, m.art, leftEar(w) - s / 2, (h - s) / 2, s, s * 0.28f)
         val ww = 20 * dp
-        waveform(c, rightEar(w) - ww / 2, h / 2, ww, h * 0.46f, m.playing)
+        waveform(c, rightEar(w) - ww / 2, h / 2, ww, h * 0.5f, m.playing, accent(m.art))
     }
 
     private fun drawPlayer(c: Canvas, m: Media, w: Float, h: Float) {
         val pad = 18 * dp
-        val artSize = 54 * dp
-        art(c, m.art, pad, pad, artSize, 12 * dp)
+        val artSize = 58 * dp
+        val tint = accent(m.art)
+        art(c, m.art, pad, pad, artSize, 14 * dp)
         val tx = pad + artSize + 12 * dp
         val avail = w - tx - pad - 34 * dp
-        c.drawText(ellipsize(m.artist.ifEmpty { "Now playing" }, body, avail), tx, pad + 20 * dp, body)
-        c.drawText(ellipsize(m.title.ifEmpty { "Audio" }, big, avail), tx, pad + 44 * dp, big)
-        waveform(c, w - pad - 22 * dp, pad + 12 * dp, 22 * dp, 16 * dp, m.playing)
+        c.drawText(ellipsize(m.title.ifEmpty { "Audio" }, big, avail), tx, pad + 24 * dp, big)
+        c.drawText(ellipsize(m.artist.ifEmpty { "Now playing" }, body, avail), tx, pad + 44 * dp, body)
+        waveform(c, w - pad - 22 * dp, pad + 16 * dp, 22 * dp, 20 * dp, m.playing, tint)
 
-        // progress: elapsed · dotted red track with a white knob · remaining
-        val py = pad + artSize + 22 * dp
+        // progress: a thin solid bar, elapsed below left, time left below right
+        val py = pad + artSize + 20 * dp
+        val frac = if (m.duration > 0) (m.position.toFloat() / m.duration).coerceIn(0f, 1f) else 0f
+        val x0 = pad
+        val x1 = w - pad
+        tmp.set(x0, py - 2.5f * dp, x1, py + 2.5f * dp)
+        c.drawRoundRect(tmp, 3 * dp, 3 * dp, dim)
+        tmp.set(x0, py - 2.5f * dp, x0 + (x1 - x0) * frac, py + 2.5f * dp)
+        c.drawRoundRect(tmp, 3 * dp, 3 * dp, white)
         val left = Island.clock(m.position)
         val right = Island.remaining(m.position, m.duration)
-        c.drawText(left, pad, py + 4 * dp, mono)
-        val rw = mono.measureText(right)
-        c.drawText(right, w - pad - rw, py + 4 * dp, mono)
-        val x0 = pad + mono.measureText("00:00") + 8 * dp
-        val x1 = w - pad - rw - 10 * dp
-        val frac = if (m.duration > 0) (m.position.toFloat() / m.duration).coerceIn(0f, 1f) else 0f
-        val knob = x0 + (x1 - x0) * frac
-        var x = x0
-        while (x <= x1) {
-            c.drawCircle(x, py, 1.3f * dp, if (x <= knob) red else dim)
-            x += 5 * dp
-        }
-        if (m.duration > 0) c.drawCircle(knob, py, 5 * dp, white)
+        c.drawText(left, x0, py + 18 * dp, small)
+        c.drawText(right, x1 - small.measureText(right), py + 18 * dp, small)
 
-        // controls: open app · prev · play/pause · next · volume
-        val cy = h - pad - 20 * dp
+        // controls: plain glyphs like the iPhone; open app and volume small at the edges
+        val cy = h - pad - 16 * dp
         val slots = 5
         val step = (w - 2 * pad) / slots
         val rects = arrayOf(openRect, prevRect, playRect, nextRect, volRect)
         for (i in 0 until slots) {
             val cx = pad + step * (i + 0.5f)
-            val rad = 21 * dp
-            rects[i].set(cx - step / 2, cy - rad - 6 * dp, cx + step / 2, cy + rad + 6 * dp)
-            c.drawCircle(cx, cy, rad, if (i == 2) white else chip)
+            rects[i].set(cx - step / 2, cy - 26 * dp, cx + step / 2, cy + 26 * dp)
             when (i) {
-                0 -> { tmp.set(cx - 7 * dp, cy - 7 * dp, cx + 7 * dp, cy + 7 * dp); c.drawRoundRect(tmp, 3 * dp, 3 * dp, stroke); c.drawCircle(cx + 7 * dp, cy - 7 * dp, 3 * dp, red) }
+                0 -> { tmp.set(cx - 7 * dp, cy - 7 * dp, cx + 7 * dp, cy + 7 * dp); stroke.alpha = 150; c.drawRoundRect(tmp, 3 * dp, 3 * dp, stroke); stroke.alpha = 255; c.drawCircle(cx + 7 * dp, cy - 7 * dp, 3 * dp, red) }
                 1 -> skip(c, cx, cy, forward = false)
                 2 -> if (m.playing) {
-                    c.drawRoundRect(cx - 6 * dp, cy - 8 * dp, cx - 2 * dp, cy + 8 * dp, dp, dp, bg)
-                    c.drawRoundRect(cx + 2 * dp, cy - 8 * dp, cx + 6 * dp, cy + 8 * dp, dp, dp, bg)
-                } else triangle(c, cx - 4 * dp, cy, 12 * dp, true, bg)
+                    c.drawRoundRect(cx - 9 * dp, cy - 12 * dp, cx - 3 * dp, cy + 12 * dp, 2 * dp, 2 * dp, white)
+                    c.drawRoundRect(cx + 3 * dp, cy - 12 * dp, cx + 9 * dp, cy + 12 * dp, 2 * dp, 2 * dp, white)
+                } else triangle(c, cx - 7 * dp, cy, 20 * dp, true, white)
                 3 -> skip(c, cx, cy, forward = true)
-                4 -> speaker(c, cx - 2 * dp, cy, 8 * dp)
+                4 -> { white.alpha = 150; stroke.alpha = 150; speaker(c, cx - 2 * dp, cy, 8 * dp); white.alpha = 255; stroke.alpha = 255 }
             }
         }
     }
 
-    /** Dot-matrix equalizer: columns of red dots that bounce while playing. */
-    private fun waveform(c: Canvas, x: Float, cy: Float, width: Float, height: Float, playing: Boolean) {
-        val cols = 5
-        val rows = 4
-        val gap = width / (cols - 1)
-        val rad = min(gap, height / rows) * 0.28f
-        for (i in 0 until cols) {
-            val lvl = if (playing) 1 + ((0.5f + 0.5f * sin(pulse * 12.566f + i * 1.7f)) * (rows - 1)).toInt() else 1
-            for (j in 0 until rows) {
-                val y = cy + height / 2 - j * (height / (rows - 1))
-                c.drawCircle(x + i * gap, y, rad, if (j < lvl) red else dim)
-            }
+    /** iPhone-style waveform: rounded bars in [color] that sway while playing. */
+    private fun waveform(c: Canvas, x: Float, cy: Float, width: Float, height: Float, playing: Boolean, color: Int) {
+        val bars = 6
+        val gap = width / (bars - 1)
+        val bw = gap * 0.55f
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+        for (i in 0 until bars) {
+            val f = if (playing) 0.25f + 0.75f * (0.5f + 0.5f * sin(pulse * 12.566f * (1 + i % 3 * 0.35f) + i * 1.3f)) else 0.18f
+            val bh = (height * f).coerceAtLeast(bw)
+            val bx = x + i * gap
+            c.drawRoundRect(bx - bw / 2, cy - bh / 2, bx + bw / 2, cy + bh / 2, bw / 2, bw / 2, paint)
         }
+    }
+
+    private var accentFor: Bitmap? = null
+    private var accentColor = RED
+
+    /** The cover's most colourful bright tone, so the waveform matches the song. */
+    private fun accent(bmp: Bitmap?): Int {
+        if (bmp == null) return RED
+        if (bmp === accentFor) return accentColor
+        accentFor = bmp
+        accentColor = runCatching {
+            val small = Bitmap.createScaledBitmap(bmp, 16, 16, true)
+            val hsv = FloatArray(3)
+            var best = RED
+            var score = -1f
+            for (y in 0 until 16) for (x in 0 until 16) {
+                val px = small.getPixel(x, y)
+                Color.colorToHSV(px, hsv)
+                val sc = hsv[1] * hsv[2]
+                if (hsv[2] > 0.35f && sc > score) { score = sc; best = px }
+            }
+            if (small !== bmp) small.recycle()
+            // too grey: fall back to white, like the iPhone does for black & white covers
+            if (score < 0.12f) Color.WHITE else {
+                Color.colorToHSV(best, hsv); hsv[2] = hsv[2].coerceAtLeast(0.8f); Color.HSVToColor(hsv)
+            }
+        }.getOrDefault(RED)
+        return accentColor
     }
 
     private fun art(c: Canvas, bmp: Bitmap?, x: Float, y: Float, size: Float, radius: Float) {
@@ -370,31 +393,48 @@ class IslandView(context: Context) : View(context) {
 
     // ---------- unlock & control ----------
 
-    /** A green ring closes around a check while the padlock's shackle lifts. */
+    /**
+     * Face ID, like the iPhone: the square island shows the face glyph while it "looks", then the
+     * corners turn green and the face becomes a check mark.
+     */
     private fun drawUnlock(c: Canvas, w: Float, h: Float) {
-        val p = ((System.currentTimeMillis() - unlockSince) / 700f).coerceIn(0f, 1f)
-        val lx = leftEar(w)
-        val s = h * 0.2f
-        val cy = h / 2 + s * 0.35f
-        c.drawRoundRect(lx - s, cy - s * 0.2f, lx + s, cy + s * 1.1f, s * 0.25f, s * 0.25f, white)
-        // shackle: lifts and swings open
-        val lift = s * 0.55f * p
-        tmp.set(lx - s * 0.65f, cy - s * 1.3f - lift, lx + s * 0.65f, cy + s * 0.1f - lift)
-        c.save(); c.rotate(-25f * p, lx - s * 0.65f, cy - lift)
-        c.drawArc(tmp, 180f, 180f, false, stroke)
-        c.drawLine(tmp.left, tmp.centerY(), tmp.left, cy - lift * 0.4f, stroke)
-        c.restore()
-        val rx = rightEar(w)
-        val rad = h * 0.3f
-        tmp.set(rx - rad, h / 2 - rad, rx + rad, h / 2 + rad)
-        val ring = Paint(stroke).apply { color = GREEN }
-        c.drawArc(tmp, -90f, 360f * p, false, ring)
-        if (p >= 1f) {
+        val p = ((System.currentTimeMillis() - unlockSince) / 1100f).coerceIn(0f, 1f)
+        val cx = w / 2
+        val cy = h / 2
+        val done = p > 0.55f
+        val scan = if (done) 1f else 1f + 0.06f * sin(p * 40f)
+        val half = min(w, h) * 0.26f * scan
+        val arm = half * 0.42f
+        val glyph = Paint(stroke).apply { strokeWidth = 3 * dp; color = if (done) GREEN else Color.WHITE }
+        // four corner brackets
+        for (sx in intArrayOf(-1, 1)) for (sy in intArrayOf(-1, 1)) {
+            val x = cx + sx * half
+            val y = cy + sy * half
+            c.drawLine(x, y, x - sx * arm, y, glyph)
+            c.drawLine(x, y, x, y - sy * arm, glyph)
+        }
+        val face = ((0.65f - p) / 0.1f).coerceIn(0f, 1f)
+        if (face > 0f) {
+            glyph.alpha = (face * 255).toInt()
+            c.drawLine(cx - half * 0.38f, cy - half * 0.3f, cx - half * 0.38f, cy - half * 0.1f, glyph)
+            c.drawLine(cx + half * 0.38f, cy - half * 0.3f, cx + half * 0.38f, cy - half * 0.1f, glyph)
+            c.drawLine(cx, cy - half * 0.3f, cx, cy + half * 0.12f, glyph)
+            c.drawLine(cx, cy + half * 0.12f, cx - half * 0.1f, cy + half * 0.12f, glyph)
+            tmp.set(cx - half * 0.42f, cy - half * 0.05f, cx + half * 0.42f, cy + half * 0.5f)
+            c.drawArc(tmp, 30f, 120f, false, glyph)
+            glyph.alpha = 255
+        }
+        if (p > 0.6f) {
+            // the check draws itself in
+            val k = ((p - 0.6f) / 0.25f).coerceIn(0f, 1f)
             path.reset()
-            path.moveTo(rx - rad * 0.45f, h / 2)
-            path.lineTo(rx - rad * 0.1f, h / 2 + rad * 0.35f)
-            path.lineTo(rx + rad * 0.5f, h / 2 - rad * 0.35f)
-            c.drawPath(path, ring)
+            path.moveTo(cx - half * 0.45f, cy + half * 0.02f)
+            path.lineTo(cx - half * 0.1f, cy + half * 0.36f)
+            path.lineTo(cx + half * 0.5f, cy - half * 0.32f)
+            val pm = android.graphics.PathMeasure(path, false)
+            val part = Path()
+            pm.getSegment(0f, pm.length * k, part, true)
+            c.drawPath(part, glyph)
         }
     }
 
