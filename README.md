@@ -24,7 +24,7 @@ camera and morphs to show what's happening: music, volume, charging and notifica
 | Music (Spotify, YouTube Music, any player) | Album art on the left, a waveform in the cover's own colour on the right, like the iPhone | Tap to open the player |
 | Player | Cover, title, artist, coloured waveform, thin progress bar with elapsed and remaining time, ⏮ ⏯ ⏭ plus open app and volume | Swipe left/right for next/previous, swipe up to close |
 | TikTok, Instagram, browser audio | Same pill, even without a media session | ⏮ ⏯ ⏭ are sent as media keys |
-| Notification | Avatar, name, message, app icon, red outline | Tap opens the chat, swipe up hides it |
+| Notification | Avatar, name, message, app icon on see-through liquid glass | Tap opens the chat, swipe up hides it |
 | Headphones (AirPods, Nothing Ear/Buds, ...) | Pairing ping animation, device name, battery ring | Tap to hide |
 | Screen recording | Pulsing red dot, REC and a running timer | Stays until the recording stops |
 | Phone call | Caller, **Decline** / **Answer**; during the call a green handset with the duration | Tap the pill for **Hang up** |

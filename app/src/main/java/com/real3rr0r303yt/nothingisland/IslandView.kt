@@ -208,10 +208,11 @@ class IslandView(context: Context) : View(context) {
         canvas.translate(offsetX(), 0f)
         val r = min(h / 2f, 32 * dp)
         second?.let { if (split > 0f) drawBubble(canvas, it, w, h) }
-        canvas.drawRoundRect(0f, 0f, w, h, r, r, bg)
-        val border = if (mode == Mode.ALERT) redLine else outline
-        val inset = border.strokeWidth / 2
-        canvas.drawRoundRect(inset, inset, w - inset, h - inset, r, r, border)
+        if (mode == Mode.ALERT) drawGlass(canvas, w, h, r) else {
+            canvas.drawRoundRect(0f, 0f, w, h, r, r, bg)
+            val inset = outline.strokeWidth / 2
+            canvas.drawRoundRect(inset, inset, w - inset, h - inset, r, r, outline)
+        }
         if (contentAlpha <= 0.02f) return
 
         canvas.saveLayerAlpha(0f, 0f, w, h, (contentAlpha * 255).toInt())
@@ -351,6 +352,30 @@ class IslandView(context: Context) : View(context) {
     }
 
     // ---------- alerts & status ----------
+
+    private val glassFill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val glassShine = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val glassRim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.2f * dp }
+    private var glassW = 0f
+    private var glassH = 0f
+
+    /** Liquid glass: see-through tint, a soft top sheen and a rim lit top-left and bottom-right. */
+    private fun drawGlass(c: Canvas, w: Float, h: Float, r: Float) {
+        if (w != glassW || h != glassH) {
+            glassW = w; glassH = h
+            glassFill.shader = android.graphics.LinearGradient(0f, 0f, 0f, h,
+                0x8C2A2A30.toInt(), 0xA6101014.toInt(), Shader.TileMode.CLAMP)
+            glassShine.shader = android.graphics.LinearGradient(0f, 0f, 0f, h * 0.55f,
+                0x30FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP)
+            glassRim.shader = android.graphics.LinearGradient(0f, 0f, w, h,
+                intArrayOf(0xE6FFFFFF.toInt(), 0x30FFFFFF, 0x14FFFFFF, 0x99FFFFFF.toInt()),
+                floatArrayOf(0f, 0.35f, 0.65f, 1f), Shader.TileMode.CLAMP)
+        }
+        c.drawRoundRect(0f, 0f, w, h, r, r, glassFill)
+        c.drawRoundRect(0f, 0f, w, h, r, r, glassShine)
+        val i = glassRim.strokeWidth / 2
+        c.drawRoundRect(i, i, w - i, h - i, r - i, r - i, glassRim)
+    }
 
     private fun drawAlert(c: Canvas, a: Alert, w: Float, h: Float) {
         val pad = 14 * dp
