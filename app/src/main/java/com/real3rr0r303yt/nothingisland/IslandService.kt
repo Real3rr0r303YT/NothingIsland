@@ -35,6 +35,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.WindowManager
 import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
@@ -60,6 +61,10 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     private lateinit var audio: AudioManager
     private var view: IslandView? = null
     private var lp: WindowManager.LayoutParams? = null
+    // Touches go to an invisible pill-sized window; the drawn window stays screen-wide and never
+    // changes its width, so a resize can't show the old frame at a new spot (the island jumped sideways).
+    private var touch: View? = null
+    private var tp: WindowManager.LayoutParams? = null
     private var morph: ValueAnimator? = null
     private val pulse = ValueAnimator.ofFloat(0f, 1f).apply {
         duration = 1600
@@ -224,14 +229,13 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         val (w, h) = targetSize(Mode.IDLE)
         v.pillW = w.toFloat()
         v.pillH = h.toFloat()
-        // As wide as the pill: beside it the status bar keeps its touches. Morphs widen it for a moment.
-        val params = WindowManager.LayoutParams(
-            w, h + dp(8),
+        fun layout(width: Int, extra: Int) = WindowManager.LayoutParams(
+            width, h + dp(8),
             if (host != null) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY else WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or extra,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
@@ -240,10 +244,17 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
+        val params = layout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+        // As wide as the pill: beside it the status bar keeps its touches.
+        val tparams = layout(w, 0)
+        val t = View(host ?: this).apply { setOnTouchListener { _, ev -> forwardTouch(ev) } }
         try {
             wm.addView(v, params)
             view = v
             lp = params
+            wm.addView(t, tparams)
+            touch = t
+            tp = tparams
             // Android 15+: the system tells us when the screen (and so our pill) is being recorded.
             if (Build.VERSION.SDK_INT >= 35) {
                 val state = wm.addScreenRecordingCallback(mainExecutor, recordingCallback)
@@ -260,8 +271,11 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         pulse.cancel()
         if (Build.VERSION.SDK_INT >= 35 && view != null) runCatching { wm.removeScreenRecordingCallback(recordingCallback) }
         view?.let { runCatching { wm.removeView(it) } }
+        touch?.let { runCatching { wm.removeView(it) } }
         view = null
         lp = null
+        touch = null
+        tp = null
     }
 
     private fun targetSize(mode: Mode): Pair<Int, Int> {
@@ -306,22 +320,23 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         val (tw, th) = targetSize(mode)
         splitTo(if (hidden || expanded) null else Island.second(active, mode))
         // The idle pill takes touches too (hold for the control card, pull for quick settings).
-        val flags = if (hidden) params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        else params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        val tch = tp
+        val flags = tch?.let { if (hidden) it.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            else it.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv() }
         val sw = v.pillW.toInt()
         val sh = v.pillH.toInt()
+        // Hidden for a game: shrink the screen-wide window too, so no strip of the game loses its touches.
+        val vw = if (hidden) 1 else WindowManager.LayoutParams.MATCH_PARENT
+        if (params.width != vw) { params.width = vw; runCatching { wm.updateViewLayout(v, params) } }
+        if (tch != null && flags != null && flags != tch.flags) { tch.flags = flags; touch?.let { runCatching { wm.updateViewLayout(it, tch) } } }
         if (sw == tw && sh == th) {
-            if (flags != params.flags) { params.flags = flags; runCatching { wm.updateViewLayout(v, params) } }
             fitWidth()
             v.contentAlpha = 1f; v.invalidate(); return
         }
         morph?.cancel()
         if (changed) v.contentAlpha = 0f
-        // Grow the window to full width while morphing (pill centred, so nothing jumps), shrink at the end.
-        params.flags = flags
-        params.width = WindowManager.LayoutParams.MATCH_PARENT
-        params.height = maxOf(params.height, th + dp(8))
-        runCatching { wm.updateViewLayout(v, params) }
+        // Only the height grows while morphing; the top stays put, so nothing jumps.
+        if (th + dp(8) > params.height) { params.height = th + dp(8); runCatching { wm.updateViewLayout(v, params) } }
         morph = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 420
             interpolator = OvershootInterpolator(1.1f)
@@ -344,11 +359,9 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
                     iv.pillW = tw.toFloat()
                     iv.pillH = th.toFloat()
                     iv.contentAlpha = 1f
-                    p.height = th + dp(8)
-                    // Only the pill takes touches; beside it the status bar opens shade and quick settings as usual.
-                    p.width = wantWidth()
-                    runCatching { wm.updateViewLayout(iv, p) }
+                    if (p.height != th + dp(8)) { p.height = th + dp(8); runCatching { wm.updateViewLayout(iv, p) } }
                     iv.invalidate()
+                    fitWidth()
                 }
             })
             start()
@@ -357,13 +370,26 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
 
     /** The window is as wide as the pill, plus room on both sides (pill stays centred) while a bubble shows. */
     private fun fitWidth() {
-        val v = view ?: return
-        val p = lp ?: return
+        val t = touch ?: return
+        val p = tp ?: return
         if (morph?.isRunning == true) return
         val want = wantWidth()
-        if (p.width == want) return
+        val tall = (view?.pillH?.toInt() ?: 0) + dp(8)
+        if (p.width == want && p.height == tall) return
         p.width = want
-        runCatching { wm.updateViewLayout(v, p) }
+        p.height = tall
+        runCatching { wm.updateViewLayout(t, p) }
+    }
+
+    /** Hands a touch from the invisible touch window to the island, in the island's own coordinates. */
+    private fun forwardTouch(ev: MotionEvent): Boolean {
+        val iv = view ?: return false
+        val at = IntArray(2).also { iv.getLocationOnScreen(it) }
+        val e = MotionEvent.obtain(ev)
+        e.setLocation(ev.rawX - at[0], ev.rawY - at[1])
+        val handled = iv.dispatchTouchEvent(e)
+        e.recycle()
+        return handled
     }
 
     private fun wantWidth(): Int {
@@ -744,6 +770,10 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
                 lp?.let { params ->
                     params.y = dp(p.getInt(KEY_Y, 10))
                     view?.let { runCatching { wm.updateViewLayout(it, params) } }
+                }
+                tp?.let { params ->
+                    params.y = dp(p.getInt(KEY_Y, 10))
+                    touch?.let { runCatching { wm.updateViewLayout(it, params) } }
                 }
                 refreshMedia()
                 render()
