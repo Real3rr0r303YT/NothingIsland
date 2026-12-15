@@ -59,6 +59,8 @@ class IslandView(context: Context) : View(context) {
     /** Long-press card: flashlight strength 0..1 on the arc, and whether the phone has a flash at all. */
     var control = 0f
     var hasTorch = true
+    /** Beam width 0 (focused) .. 1 (wide). Android cannot steer the real beam, so this is the picture only. */
+    var beam = 0.5f
     /** When the phone was unlocked, for the unlock ring. */
     var unlockSince = 0L
     private var dragging = false
@@ -204,6 +206,7 @@ class IslandView(context: Context) : View(context) {
             Mode.MEDIA -> media?.let { if (expanded) drawPlayer(canvas, it, w, h) else drawMini(canvas, it, w, h) }
             Mode.UNLOCK -> drawUnlock(canvas, w, h)
             Mode.CONTROL -> drawControl(canvas, w, h)
+            Mode.TORCH -> drawLevel(canvas, ::torch, if (control >= 0.04f) "${(control * 100).roundToInt()}" else "", (control * 100).roundToInt(), 100, w, h)
             Mode.IDLE -> Unit
         }
         canvas.restore()
@@ -395,58 +398,100 @@ class IslandView(context: Context) : View(context) {
         }
     }
 
-    private fun arcGeometry(w: Float, h: Float) = Triple(w / 2, h * 0.6f, min(w, h) * 0.34f)
+    private var downX = 0f
+    private var downY = 0f
+    private var downLevel = 0f
+    private var downBeam = 0f
+    /** The long press that opened the card is still down; its rest must not count as a tap or drag. */
+    private var cardDown = false
 
+    /** Like the iPhone flashlight: up/down sets the strength, left/right the beam, a tap switches it. */
     private fun controlTouch(e: MotionEvent, x: Float, y: Float) {
         val l = listener ?: return
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                val (cx, cy, rad) = arcGeometry(pillW, pillH)
-                dragging = kotlin.math.hypot(x - cx, y - cy) > rad * 0.55f
-                if (dragging) controlAt(x, y) else l.onControlToggle()
-            }
-            MotionEvent.ACTION_MOVE -> if (dragging) controlAt(x, y)
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> dragging = false
+            MotionEvent.ACTION_DOWN -> { downX = x; downY = y; downLevel = control; downBeam = beam; dragging = false; cardDown = true }
+            MotionEvent.ACTION_CANCEL -> cardDown = false
         }
-    }
-
-    private fun controlAt(x: Float, y: Float) {
-        val (cx, cy, _) = arcGeometry(pillW, pillH)
-        listener?.onControl(Island.arcValue(x - cx, y - cy, ARC_START, ARC_SWEEP))
+        if (!cardDown) return
+        when (e.actionMasked) {
+            MotionEvent.ACTION_MOVE -> {
+                if (!dragging && kotlin.math.hypot(x - downX, y - downY) > 8 * dp) dragging = true
+                if (dragging) {
+                    beam = (downBeam + (x - downX) / (pillW * 0.7f)).coerceIn(0f, 1f)
+                    l.onControl((downLevel - (y - downY) / (pillH * 0.8f)).coerceIn(0f, 1f))
+                }
+            }
+            MotionEvent.ACTION_UP -> { cardDown = false; if (!dragging) l.onControlToggle() }
+        }
     }
 
     /**
-     * The long-press flashlight from the video, done the Nothing way: a dot-matrix arc you drag
-     * with your thumb for the strength, red fill, the light icon riding on the knob.
+     * The flashlight card: the lamp at the top throws a dot-matrix light cone. The cone gets brighter
+     * with the strength and narrows or widens with the beam, like the iPhone's, in Nothing dots.
      */
     private fun drawControl(c: Canvas, w: Float, h: Float) {
-        val title = "FLASHLIGHT"
-        c.drawText(title, w / 2 - small.measureText(title) / 2, 28 * dp, small)
-        val (cx, cy, rad) = arcGeometry(w, h)
-        // dot-matrix track
-        val dots = 33
-        for (k in 0 until dots) {
-            val a = Math.toRadians((ARC_START + ARC_SWEEP * k / (dots - 1)).toDouble())
-            val on = k.toFloat() / (dots - 1) <= control
-            c.drawCircle(cx + rad * cos(a).toFloat(), cy + rad * sin(a).toFloat(), 2.2f * dp, if (on) red else dim)
-        }
-        tmp.set(cx - rad, cy - rad, cx + rad, cy + rad)
-        val fill = Paint(redLine).apply { strokeWidth = 4 * dp; strokeCap = Paint.Cap.ROUND; alpha = 110 }
-        c.drawArc(tmp, ARC_START, ARC_SWEEP * control, false, fill)
-        // knob with the icon
-        val ka = Math.toRadians((ARC_START + ARC_SWEEP * control).toDouble())
-        val kx = cx + rad * cos(ka).toFloat()
-        val ky = cy + rad * sin(ka).toFloat()
-        c.drawCircle(kx, ky, 13 * dp, red)
-        sun(c, kx, ky, 5 * dp, Color.WHITE)
-        // value; the middle is a switch
         val on = control >= 0.04f
-        if (on) { red.alpha = 40; c.drawCircle(cx, cy, rad * 0.5f, red); red.alpha = 255 }
-        val pct = if (on) "${(control * 100).roundToInt()}" else "OFF"
-        val num = Paint(big).apply { textSize = 34 * dm.scaledDensity; typeface = Typeface.MONOSPACE; isFakeBoldText = true }
-        c.drawText(pct, cx - num.measureText(pct) / 2, baseline(num, cy - 4 * dp), num)
-        val label = if (hasTorch) "TAP TO TURN ${if (on) "OFF" else "ON"}" else "NO FLASH"
-        c.drawText(label, cx - small.measureText(label) / 2, cy + 22 * dp, small)
+        val cx = w / 2
+        val y0 = 40 * dp
+        val y1 = h - 44 * dp
+        val top = 22 * dp
+        val bottom = 26 * dp + (w * 0.42f - 26 * dp) * beam
+        // light cone: soft glow plus a grid of dots that fades with distance
+        if (on) {
+            path.reset()
+            path.moveTo(cx - top, y0); path.lineTo(cx + top, y0)
+            path.lineTo(cx + bottom, y1); path.lineTo(cx - bottom, y1); path.close()
+            val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = android.graphics.LinearGradient(0f, y0, 0f, y1,
+                    Color.argb((40 + 110 * control).toInt(), 255, 255, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            }
+            c.drawPath(path, glow)
+        }
+        val step = 9 * dp
+        var y = y0 + step / 2
+        while (y < y1) {
+            val t = (y - y0) / (y1 - y0)
+            val half = top + (bottom - top) * t
+            var x = cx - (half / step).toInt() * step
+            while (x <= cx + half) {
+                val a = if (on) ((1 - t * 0.8f) * (0.25f + 0.75f * control) * 255).toInt() else 30
+                white.alpha = a.coerceIn(0, 255)
+                c.drawCircle(x, y, 1.6f * dp, white)
+                x += step
+            }
+            y += step
+        }
+        white.alpha = 255
+        // lamp head
+        chip.color = 0xFF2A2A2A.toInt()
+        c.drawRoundRect(cx - 34 * dp, 18 * dp, cx + 34 * dp, y0, 10 * dp, 10 * dp, chip)
+        chip.color = CHIP
+        if (on) { red.alpha = 255; c.drawRoundRect(cx - 24 * dp, y0 - 6 * dp, cx + 24 * dp, y0 - 2 * dp, 2 * dp, 2 * dp, white) }
+        else c.drawRoundRect(cx - 24 * dp, y0 - 6 * dp, cx + 24 * dp, y0 - 2 * dp, 2 * dp, 2 * dp, dim)
+        // strength: a dot column on the right, red up to the level
+        val dots = 10
+        for (k in 0 until dots) {
+            val dy = y1 - k * (y1 - y0 - 10 * dp) / (dots - 1)
+            c.drawCircle(w - 22 * dp, dy, 3 * dp, if (on && (k + 1f) / dots <= control + 0.05f) red else dim)
+        }
+        // beam: focused <-> wide marker on the left
+        val bl = if (beam < 0.34f) "FOCUSED" else if (beam > 0.66f) "WIDE" else "MEDIUM"
+        c.save(); c.rotate(-90f, 22 * dp, (y0 + y1) / 2)
+        c.drawText(bl, 22 * dp - small.measureText(bl) / 2, (y0 + y1) / 2 + 4 * dp, small)
+        c.restore()
+        val pct = if (!hasTorch) "NO FLASH" else if (on) "${(control * 100).roundToInt()}%" else "OFF"
+        c.drawText(pct, cx - mono.measureText(pct) / 2, h - 26 * dp, mono)
+        val hint = "↕ brightness  ·  ↔ beam  ·  tap on/off"
+        c.drawText(hint, cx - small.measureText(hint) / 2, h - 10 * dp, small)
+    }
+
+    /** Small flashlight for the compact pill. */
+    private fun torch(c: Canvas, x: Float, y: Float, s: Float) {
+        c.drawRoundRect(x - s * 0.35f, y - s * 0.2f, x + s * 0.35f, y + s, s * 0.15f, s * 0.15f, white)
+        path.reset()
+        path.moveTo(x - s * 0.7f, y - s); path.lineTo(x + s * 0.7f, y - s)
+        path.lineTo(x + s * 0.35f, y - s * 0.3f); path.lineTo(x - s * 0.35f, y - s * 0.3f); path.close()
+        c.drawPath(path, white)
     }
 
     private fun sun(c: Canvas, x: Float, y: Float, r: Float, color: Int) {
@@ -591,8 +636,6 @@ class IslandView(context: Context) : View(context) {
     companion object {
         const val RED = 0xFFD71921.toInt()
         const val GREEN = 0xFF30D158.toInt()
-        private const val ARC_START = 150f
-        private const val ARC_SWEEP = 240f
         private const val CHIP = 0xFF1C1C1C.toInt()
     }
 }

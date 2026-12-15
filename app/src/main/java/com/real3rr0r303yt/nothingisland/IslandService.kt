@@ -254,7 +254,8 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
             Mode.ALERT -> full to dp(74)
             Mode.BLUETOOTH -> full to dp(72)
             Mode.CALL -> full to dp(128)
-            Mode.CONTROL -> full.coerceAtMost(dp(270)) to dp(250)
+            Mode.CONTROL -> full to dp(220)
+            Mode.TORCH -> (w0 + dp(84)).coerceAtMost(full) to h0
             Mode.UNLOCK -> (w0 + dp(84)).coerceAtMost(full) to h0
             Mode.LIVE -> if (expanded) full to dp(128) else (w0 + dp(96)).coerceAtMost(full) to h0
             // Compact states keep the camera in the middle and add one "ear" on each side.
@@ -653,6 +654,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
             }
             Mode.MEDIA -> { expanded = !expanded; refreshMedia(); render() }
             Mode.LIVE -> { expanded = !expanded; render() }
+            Mode.TORCH -> onLongPress()
             Mode.CALL -> ringing?.open?.let { send(it) }
             Mode.BLUETOOTH, Mode.VOLUME, Mode.CHARGE -> onSwipeUp()
             else -> Unit
@@ -690,7 +692,12 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     private var torchLast = 1f
     private val torchCallback = object : android.hardware.camera2.CameraManager.TorchCallback() {
         override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
-            if (cameraId == torchId) torchOn = enabled
+            if (cameraId != torchId) return
+            torchOn = enabled
+            // Like iOS: a lit flashlight stays in the island, however it was switched on.
+            view?.let { if (enabled && Mode.CONTROL !in active) it.control = torchValue() }
+            if (enabled) active += Mode.TORCH else active -= Mode.TORCH
+            render()
         }
     }
 
@@ -712,12 +719,11 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         }
     }
 
-    private val closeControl = Runnable { active -= Mode.CONTROL; render() }
 
     /** The card closes on its own a moment after the thumb lets go. */
     private fun keepControl() {
         main.removeCallbacks(closeControl)
-        main.postDelayed(closeControl, 3000)
+        main.postDelayed(closeControl, 5000)
     }
 
     override fun onControlToggle() {
