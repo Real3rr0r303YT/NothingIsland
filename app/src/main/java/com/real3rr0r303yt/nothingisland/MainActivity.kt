@@ -65,6 +65,8 @@ class MainActivity : Activity() {
         col.addView(toggle("Charging", IslandService.KEY_CHARGE))
         col.addView(toggle("Headphones (Bluetooth)", IslandService.KEY_BLUETOOTH))
         col.addView(toggle("Screen recording", IslandService.KEY_RECORD))
+        col.addView(toggle("Voice recording (microphone)", IslandService.KEY_MIC))
+        col.addView(toggle("Ring / silent", IslandService.KEY_RINGER))
         col.addView(toggle("Phone calls", IslandService.KEY_CALL))
         col.addView(toggle("Timer, stopwatch, alarm", IslandService.KEY_CLOCK))
         col.addView(toggle("Gaming mode (hide while playing)", IslandService.KEY_GAMING))

@@ -17,6 +17,27 @@ class IslandTest {
     }
 
     @Test
+    fun twoLastingStatesSplitTheIsland() {
+        val both = setOf(Mode.MEDIA, Mode.LIVE)
+        assertEquals(Mode.LIVE, Island.pick(both))
+        assertEquals(Mode.MEDIA, Island.second(both, Mode.LIVE))
+        assertEquals(Mode.MEDIA, Island.pick(both, favor = Mode.MEDIA))
+        assertEquals(Mode.LIVE, Island.second(both, Mode.MEDIA))
+        // a flash (volume) always wins and hides the bubble
+        assertEquals(Mode.VOLUME, Island.pick(both + Mode.VOLUME, favor = Mode.MEDIA))
+        assertEquals(null, Island.second(both + Mode.VOLUME, Mode.VOLUME))
+        assertEquals(null, Island.second(setOf(Mode.MEDIA), Mode.MEDIA))
+    }
+
+    @Test
+    fun onlyRealRecordingsShowTheMic() {
+        assertEquals(true, Island.isUserRecording(1, silenced = false))
+        assertEquals(false, Island.isUserRecording(1, silenced = true))
+        assertEquals(false, Island.isUserRecording(1999, silenced = false)) // hotword
+        assertEquals(false, Island.isUserRecording(7, silenced = false)) // voice call
+    }
+
+    @Test
     fun faceIdOnlyWithoutFingerprint() {
         assertEquals(true, Island.faceUnlock(hasFace = true, hasFingerprint = false))
         assertEquals(false, Island.faceUnlock(hasFace = true, hasFingerprint = true))

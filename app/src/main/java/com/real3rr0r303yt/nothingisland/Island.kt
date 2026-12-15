@@ -6,7 +6,8 @@ import kotlin.math.roundToInt
 
 /** What the island shows. Higher [rank] wins when several are active. */
 /** LIVE is a running timer or call, CALL is one that rings. */
-enum class Mode(val rank: Int) { IDLE(0), MEDIA(1), TORCH(2), LIVE(3), RECORD(4), CHARGE(5), BLUETOOTH(6), VOLUME(7), UNLOCK(8), ALERT(9), CALL(10), CONTROL(11) }
+/** MIC is an app recording with the microphone (voice memo), RINGER the ring / silent switch. */
+enum class Mode(val rank: Int) { IDLE(0), MEDIA(1), TORCH(2), LIVE(3), MIC(4), RECORD(4), CHARGE(5), BLUETOOTH(6), VOLUME(7), RINGER(7), UNLOCK(8), ALERT(9), CALL(10), CONTROL(11) }
 
 /** [controllable] is false when audio plays without a media session (e.g. TikTok); then only media keys work. */
 data class Media(
@@ -44,7 +45,22 @@ data class Headset(val name: String, val battery: Int = -1)
 /** Pure logic, unit-tested without a device. */
 object Island {
     /** Short events beat recording, recording beats media, media beats idle. */
-    fun pick(active: Set<Mode>): Mode = active.maxByOrNull { it.rank } ?: Mode.IDLE
+    /** States that stay on screen; two of them at once split the island into a pill and a bubble. */
+    private val lasting = setOf(Mode.MEDIA, Mode.TORCH, Mode.LIVE, Mode.MIC, Mode.RECORD)
+
+    /** The highest state wins; a tap on the bubble ([favor]) brings a lasting state to the front. */
+    fun pick(active: Set<Mode>, favor: Mode? = null): Mode {
+        val top = active.maxByOrNull { it.rank } ?: return Mode.IDLE
+        return if (favor != null && favor in active && top in lasting) favor else top
+    }
+
+    /** The lasting state shown in the bubble next to [main], or null when there is none. */
+    fun second(active: Set<Mode>, main: Mode): Mode? =
+        if (main !in lasting) null else active.filter { it in lasting && it != main }.maxByOrNull { it.rank }
+
+    /** A recorder the user started (voice memo, video), not the assistant's hotword or a muted background app. */
+    fun isUserRecording(source: Int, silenced: Boolean): Boolean =
+        !silenced && source in setOf(0, 1, 5, 9, 10) // DEFAULT, MIC, CAMCORDER, UNPROCESSED, VOICE_PERFORMANCE
 
     /** Publishers and games whose apps do not declare the game category. */
     private val gamePrefixes = listOf(

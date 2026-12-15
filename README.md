@@ -17,6 +17,9 @@ camera and morphs to show what's happening: music, volume, charging and notifica
 | Flashlight on | Torch icon and strength ring stay in the island, however it was switched on | Tap to open the card |
 | Unlock | Fingerprint phones: padlock opens while a green ring closes around a check. Face-unlock phones without fingerprint: Face ID style square with a green check | Can be switched off |
 | Any compact state | Only the pill takes touches; beside it the status bar works as usual | Pull down on the pill to open quick settings |
+| Ring / silent | Switching the ringer shows a bell with "Ring", "Vibrate" or a red crossed bell with "Silent" | Can be switched off |
+| Voice recording | While an app records from the microphone: red waveform, recording time and a stop ring | Can be switched off |
+| Two at once | Two lasting states (music, timer, flashlight, recording) split the island: the second one drips out into a small bubble | Tap the bubble to swap |
 | Gaming mode | The island hides while a game is in front (only a ringing call still shows). Games are found by their category, their publisher (Supercell, Roblox, ...) or a game engine inside the APK (Unity, Unreal, Godot, ...) | Switch it off in the app |
 | Music (Spotify, YouTube Music, any player) | Album art on the left, a waveform in the cover's own colour on the right, like the iPhone | Tap to open the player |
 | Player | Cover, title, artist, coloured waveform, thin progress bar with elapsed and remaining time, ⏮ ⏯ ⏭ plus open app and volume | Swipe left/right for next/previous, swipe up to close |

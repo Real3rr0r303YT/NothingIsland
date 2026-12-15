@@ -43,6 +43,8 @@ class IslandView(context: Context) : View(context) {
         fun onControlToggle()
         /** A swipe down on the compact pill or beside a card: opens quick settings. */
         fun onPullDown()
+        /** Tap on the small bubble: its state takes the big pill. */
+        fun onSecond()
     }
 
     var listener: Listener? = null
@@ -65,6 +67,12 @@ class IslandView(context: Context) : View(context) {
     var unlockSince = 0L
     /** Face ID square only for phones unlocked by face; fingerprint phones keep the padlock. */
     var faceUnlock = false
+    /** AudioManager ringer mode for the ring / silent flash. */
+    var ringer = 2
+    var micSince = 0L
+    /** The second lasting state, shown as a bubble right of the pill; [split] 0..1 animates it out. */
+    var second: Mode? = null
+    var split = 0f
     private var dragging = false
     private val choiceRects = Array(3) { RectF() }
     /** Width of the idle pill, i.e. the camera area that compact content must leave free. */
@@ -152,12 +160,22 @@ class IslandView(context: Context) : View(context) {
     }
 
     private fun offsetX() = (width - pillW) / 2
+    private fun gap() = 6 * dp
+    private var bubbleDown = false
     private var outsideDownY = -1f
     private var pillDownY = -1f
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val ox = offsetX()
         if (mode == Mode.CONTROL) { controlTouch(event, event.x - ox, event.y); return true }
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            val bx = ox + pillW + gap()
+            bubbleDown = second != null && split > 0.9f && event.x >= bx && event.x <= bx + pillH && event.y <= pillH
+        }
+        if (bubbleDown) {
+            if (event.actionMasked == MotionEvent.ACTION_UP) { bubbleDown = false; listener?.onSecond() }
+            return true
+        }
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             val inside = event.x >= ox && event.x <= ox + pillW && event.y <= pillH
             outsideDownY = if (inside) -1f else event.y
@@ -189,6 +207,7 @@ class IslandView(context: Context) : View(context) {
         if (w <= 0 || h <= 0) return
         canvas.translate(offsetX(), 0f)
         val r = min(h / 2f, 32 * dp)
+        second?.let { if (split > 0f) drawBubble(canvas, it, w, h) }
         canvas.drawRoundRect(0f, 0f, w, h, r, r, bg)
         val border = if (mode == Mode.ALERT) redLine else outline
         val inset = border.strokeWidth / 2
@@ -203,6 +222,8 @@ class IslandView(context: Context) : View(context) {
             Mode.CHARGE -> drawLevel(canvas, ::bolt, "$battery", battery, 100, w, h)
             Mode.BLUETOOTH -> headset?.let { drawHeadset(canvas, it, w, h) }
             Mode.RECORD -> drawRecord(canvas, w, h)
+            Mode.MIC -> drawMic(canvas, w, h)
+            Mode.RINGER -> drawRinger(canvas, w, h)
             Mode.CALL -> live?.let { drawCard(canvas, it, w) }
             Mode.LIVE -> live?.let { if (expanded) drawCard(canvas, it, w) else drawLive(canvas, it, w, h) }
             Mode.MEDIA -> media?.let { if (expanded) drawPlayer(canvas, it, w, h) else drawMini(canvas, it, w, h) }
@@ -391,6 +412,92 @@ class IslandView(context: Context) : View(context) {
         val secs = if (recordSince > 0) (System.currentTimeMillis() - recordSince) / 1000 else 0
         val t = String.format(java.util.Locale.ROOT, "%d:%02d", secs / 60, secs % 60)
         c.drawText(t, rightEar(w) - mono.measureText(t) / 2, baseline(mono, h / 2), mono)
+    }
+
+    /** Voice memo, like the iPhone: a red waveform left, the time and a stop ring right. */
+    private fun drawMic(c: Canvas, w: Float, h: Float) {
+        val ww = ear(w) * 0.62f
+        waveform(c, leftEar(w) - ww / 2, h / 2, ww, h * 0.5f, true, RED)
+        val sr = h * 0.27f
+        val sx = w - h / 2
+        redLine.alpha = 255; c.drawCircle(sx, h / 2, sr, redLine)
+        val q = sr * 0.42f
+        c.drawRoundRect(sx - q, h / 2 - q, sx + q, h / 2 + q, q * 0.3f, q * 0.3f, red)
+        val secs = if (micSince > 0) (System.currentTimeMillis() - micSince) / 1000 else 0
+        val t = String.format(java.util.Locale.ROOT, "%02d:%02d", secs / 60, secs % 60)
+        mono.color = RED
+        c.drawText(t, sx - sr - 6 * dp - mono.measureText(t), baseline(mono, h / 2), mono)
+        mono.color = Color.WHITE
+    }
+
+    /** Ring / silent switch, like the iPhone: a bell left, the word right; silent is red with a slash. */
+    private fun drawRinger(c: Canvas, w: Float, h: Float) {
+        val silent = ringer == 0
+        val vibrate = ringer == 1
+        val tint = if (silent) red else white
+        val x = leftEar(w)
+        val s = h * 0.22f
+        if (vibrate) {
+            stroke.alpha = 255
+            c.drawRoundRect(x - s * 0.5f, h / 2 - s, x + s * 0.5f, h / 2 + s, s * 0.2f, s * 0.2f, stroke)
+            for (k in intArrayOf(-1, 1)) {
+                c.drawLine(x + k * s * 0.95f, h / 2 - s * 0.5f, x + k * s * 0.95f, h / 2 + s * 0.5f, stroke)
+                c.drawLine(x + k * s * 1.35f, h / 2 - s * 0.3f, x + k * s * 1.35f, h / 2 + s * 0.3f, stroke)
+            }
+        } else {
+            val ring = if (silent) 0f else 12f * sin(pulse * 37.7f) * (1f - pulse).coerceAtLeast(0f)
+            c.save(); c.rotate(ring, x, h / 2 - s)
+            c.drawRoundRect(x - s * 0.72f, h / 2 - s, x + s * 0.72f, h / 2 + s * 0.6f, s * 0.72f, s * 0.72f, tint)
+            c.drawRoundRect(x - s, h / 2 + s * 0.38f, x + s, h / 2 + s * 0.66f, s * 0.14f, s * 0.14f, tint)
+            c.drawCircle(x, h / 2 + s * 0.88f, s * 0.2f, tint)
+            c.restore()
+            if (silent) {
+                val cut = Paint(stroke).apply { color = Color.BLACK; strokeWidth = 5 * dp }
+                c.drawLine(x - s * 1.05f, h / 2 - s * 1.05f, x + s * 1.05f, h / 2 + s * 1.05f, cut)
+                val line = Paint(stroke).apply { color = RED }
+                c.drawLine(x - s * 1.05f, h / 2 - s * 1.05f, x + s * 1.05f, h / 2 + s * 1.05f, line)
+            }
+        }
+        val word = when { silent -> "Silent"; vibrate -> "Vibrate"; else -> "Ring" }
+        big.color = if (silent) RED else Color.WHITE
+        c.drawText(word, w - h / 2 - big.measureText(word), baseline(big, h / 2), big)
+        big.color = Color.WHITE
+    }
+
+    /**
+     * The bubble of a second state. It pulls out of the pill's right end like a drop of liquid:
+     * a neck joins both while [split] is small, then snaps and the bubble settles beside the pill.
+     */
+    private fun drawBubble(c: Canvas, m: Mode, w: Float, h: Float) {
+        val t = split.coerceIn(0f, 1f)
+        val r = h / 2
+        val cx = (w - r) + (gap() + 2 * r) * t
+        val cy = h / 2
+        if (t < 0.75f) {
+            val neck = h * (0.75f - t) / 0.75f * 0.8f
+            c.drawRect(w - r, cy - neck / 2, cx, cy + neck / 2, bg)
+        }
+        val br = r * (0.6f + 0.4f * t)
+        c.drawCircle(cx, cy, br, bg)
+        outline.alpha = (t * 46).toInt(); c.drawCircle(cx, cy, br - outline.strokeWidth / 2, outline); outline.alpha = 46
+        if (t < 0.6f) return
+        val a = ((t - 0.6f) / 0.4f * 255).toInt()
+        c.saveLayerAlpha(cx - r, 0f, cx + r, h, a)
+        val s = h * 0.24f
+        when (m) {
+            Mode.MEDIA -> media?.let { val q = h * 0.56f; art(c, it.art, cx - q / 2, cy - q / 2, q, q / 2) }
+            Mode.TORCH -> torch(c, cx, cy, s)
+            Mode.LIVE -> {
+                val orange = Paint(stroke).apply { color = 0xFFFF9F0A.toInt() }
+                c.drawCircle(cx, cy, s, orange)
+                c.drawLine(cx, cy, cx, cy - s * 0.65f, orange)
+                c.drawLine(cx, cy, cx + s * 0.45f, cy, orange)
+            }
+            Mode.MIC -> waveform(c, cx - s, cy, s * 2, h * 0.42f, true, RED)
+            Mode.RECORD -> c.drawCircle(cx, cy, h * 0.15f, red)
+            else -> Unit
+        }
+        c.restore()
     }
 
     // ---------- unlock & control ----------

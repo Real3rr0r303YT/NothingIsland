@@ -20,6 +20,7 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.Icon
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
+import android.media.AudioRecordingConfiguration
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
@@ -78,6 +79,10 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     private var alertIntent: PendingIntent? = null
     private var lastVolume = -1
     private var recordKey: String? = null
+    /** Lasting state the user tapped in the bubble; it keeps the big pill while it lasts. */
+    private var favor: Mode? = null
+    private var split: ValueAnimator? = null
+    private var splitTarget = 0f
     private var recordByCallback = false
 
     private var sessions: MediaSessionManager? = null
@@ -87,7 +92,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     private val recordTick = object : Runnable {
         override fun run() {
             view?.invalidate()
-            if (Mode.RECORD in active || Mode.LIVE in active) main.postDelayed(this, 1000)
+            if (Mode.RECORD in active || Mode.LIVE in active || Mode.MIC in active) main.postDelayed(this, 1000)
         }
     }
 
@@ -113,6 +118,11 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) = refreshMedia()
     }
 
+    /** Any app recording from the microphone (voice memos, camera video), seen anonymously. */
+    private val micCallback = object : AudioManager.AudioRecordingCallback() {
+        override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>?) = checkMic(configs.orEmpty())
+    }
+
     private val recordingCallback = Consumer<Int> { state ->
         recordByCallback = state == WindowManager.SCREEN_RECORDING_STATE_VISIBLE
         setRecording(recordByCallback)
@@ -122,6 +132,10 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         override fun onReceive(c: Context, i: Intent) {
             when (i.action) {
                 VOLUME_CHANGED -> onVolumeChanged()
+                AudioManager.RINGER_MODE_CHANGED_ACTION -> if (!isInitialStickyBroadcast && prefs.getBoolean(KEY_RINGER, true)) {
+                    view?.ringer = audio.ringerMode
+                    flash(Mode.RINGER, 2000)
+                }
                 Intent.ACTION_USER_PRESENT -> if (prefs.getBoolean(KEY_UNLOCK, true)) {
                     unlocked()
                 }
@@ -152,6 +166,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
 
         val filter = IntentFilter().apply {
             addAction(VOLUME_CHANGED)
+            addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
             addAction(Intent.ACTION_POWER_CONNECTED)
             addAction(Intent.ACTION_USER_PRESENT)
             addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
@@ -160,6 +175,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, RECEIVER_EXPORTED)
         else registerReceiver(receiver, filter)
         audio.registerAudioPlaybackCallback(playbackCallback, main)
+        audio.registerAudioRecordingCallback(micCallback, main)
         IslandAccess.onGame = { main.post { render() } }
         runCatching { cameras.registerTorchCallback(torchCallback, main) }
 
@@ -177,7 +193,10 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         runCatching { unregisterReceiver(receiver) }
         IslandAccess.onGame = null
         runCatching { cameras.unregisterTorchCallback(torchCallback) }
-        if (::audio.isInitialized) audio.unregisterAudioPlaybackCallback(playbackCallback)
+        if (::audio.isInitialized) {
+            audio.unregisterAudioPlaybackCallback(playbackCallback)
+            audio.unregisterAudioRecordingCallback(micCallback)
+        }
         sessions?.removeOnActiveSessionsChangedListener(sessionsListener)
         controller?.unregisterCallback(mediaCallback)
         controller = null
@@ -260,6 +279,8 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
             Mode.LIVE -> if (expanded) full to dp(128) else (w0 + dp(96)).coerceAtMost(full) to h0
             // Compact states keep the camera in the middle and add one "ear" on each side.
             Mode.VOLUME, Mode.CHARGE, Mode.RECORD -> (w0 + dp(84)).coerceAtMost(full) to h0
+            Mode.RINGER -> (w0 + dp(130)).coerceAtMost(full) to h0
+            Mode.MIC -> (w0 + dp(140)).coerceAtMost(full) to h0
             Mode.MEDIA -> if (expanded) full to dp(196) else (w0 + dp(76)).coerceAtMost(full) to h0
             Mode.IDLE -> w0 to h0
         }
@@ -269,12 +290,13 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     private fun render() {
         val v = view ?: return
         val params = lp ?: return
-        val mode = Island.pick(active)
+        val mode = Island.pick(active, favor)
         if (mode != Mode.MEDIA && mode != Mode.LIVE) expanded = false
         val changed = mode != v.mode || expanded != v.expanded
         v.mode = mode
         v.expanded = expanded
-        val animated = mode == Mode.MEDIA || mode == Mode.BLUETOOTH || mode == Mode.RECORD || mode == Mode.CALL || mode == Mode.UNLOCK
+        val animated = mode == Mode.MEDIA || mode == Mode.BLUETOOTH || mode == Mode.RECORD || mode == Mode.CALL || mode == Mode.UNLOCK ||
+            mode == Mode.MIC || mode == Mode.RINGER
         v.live = if (mode == Mode.CALL) ringing else running.values.lastOrNull()
         if (animated) { if (!pulse.isStarted) pulse.start() } else pulse.cancel()
 
@@ -282,6 +304,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         val hidden = mode != Mode.CALL && IslandAccess.gaming && prefs.getBoolean(KEY_GAMING, true)
         v.visibility = if (hidden) View.GONE else View.VISIBLE
         val (tw, th) = targetSize(mode)
+        splitTo(if (hidden || expanded) null else Island.second(active, mode))
         // The idle pill takes touches too (hold for the control card, pull for quick settings).
         val flags = if (hidden) params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         else params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
@@ -289,6 +312,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         val sh = v.pillH.toInt()
         if (sw == tw && sh == th) {
             if (flags != params.flags) { params.flags = flags; runCatching { wm.updateViewLayout(v, params) } }
+            fitWidth()
             v.contentAlpha = 1f; v.invalidate(); return
         }
         morph?.cancel()
@@ -322,12 +346,74 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
                     iv.contentAlpha = 1f
                     p.height = th + dp(8)
                     // Only the pill takes touches; beside it the status bar opens shade and quick settings as usual.
-                    p.width = tw
+                    p.width = wantWidth()
                     runCatching { wm.updateViewLayout(iv, p) }
                     iv.invalidate()
                 }
             })
             start()
+        }
+    }
+
+    /** The window is as wide as the pill, plus room on both sides (pill stays centred) while a bubble shows. */
+    private fun fitWidth() {
+        val v = view ?: return
+        val p = lp ?: return
+        if (morph?.isRunning == true) return
+        val want = wantWidth()
+        if (p.width == want) return
+        p.width = want
+        runCatching { wm.updateViewLayout(v, p) }
+    }
+
+    private fun wantWidth(): Int {
+        val v = view ?: return 0
+        return v.pillW.toInt() + if (v.second != null) 2 * (v.pillH.toInt() + dp(6)) else 0
+    }
+
+    /** Pulls the bubble out of the pill, or melts it back in. */
+    private fun splitTo(sec: Mode?) {
+        val v = view ?: return
+        val target = if (sec != null) 1f else 0f
+        if (sec != null) v.second = sec
+        if (target == splitTarget) return
+        splitTarget = target
+        fitWidth()
+        split?.cancel()
+        split = ValueAnimator.ofFloat(v.split, target).apply {
+            duration = 520
+            interpolator = OvershootInterpolator(0.8f)
+            addUpdateListener { a -> view?.let { it.split = a.animatedValue as Float; it.invalidate() } }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    if (splitTarget == 0f) { view?.second = null; fitWidth() }
+                }
+            })
+            start()
+        }
+    }
+
+    override fun onSecond() {
+        favor = view?.second ?: return
+        expanded = false
+        render()
+    }
+
+    private fun checkMic(configs: List<AudioRecordingConfiguration>) {
+        val on = prefs.getBoolean(KEY_MIC, true) && ringing == null && running.values.none { it.isCall } &&
+            configs.any { Island.isUserRecording(it.clientAudioSource, Build.VERSION.SDK_INT >= 29 && it.isClientSilenced) }
+        setMic(on)
+    }
+
+    private fun setMic(on: Boolean, since: Long = System.currentTimeMillis()) {
+        if (on && Mode.MIC !in active) {
+            view?.micSince = since
+            active += Mode.MIC
+            main.removeCallbacks(recordTick)
+            main.post(recordTick)
+            render()
+        } else if (!on && active.remove(Mode.MIC)) {
+            render()
         }
     }
 
@@ -454,6 +540,14 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
             28000L to { expanded = true; render() },
             31000L to { dropLive("demo"); show(Live("demo", true, "drift.NG", "Incoming call", choices = listOf(Choice("Decline", -1), Choice("Answer", 1))), true) },
             35000L to { dropLive("demo") },
+            36000L to { view?.ringer = AudioManager.RINGER_MODE_SILENT; flash(Mode.RINGER, 2500) },
+            39000L to { setMic(true, System.currentTimeMillis() - 74_000) },
+            43000L to {
+                setMic(false)
+                demoMedia = Media("Glow", "Echo", true, 50000, 180000, controllable = false); refreshMedia()
+                show(Live("demo", false, "Timer", "Clock", base = System.currentTimeMillis() + 300_000, countDown = true), false)
+            },
+            52000L to { dropLive("demo"); demoMedia = null; favor = null; refreshMedia() },
         )
         steps.forEach { (at, step) -> main.postDelayed(step, at) }
     }
@@ -826,6 +920,8 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         const val KEY_GAMING = "gaming"
         const val KEY_UNLOCK = "unlock"
         const val KEY_TORCH = "torch"
+        const val KEY_RINGER = "ringer"
+        const val KEY_MIC = "mic"
         const val KEY_WIDTH = "width"
         const val KEY_HEIGHT = "height"
         const val KEY_Y = "y"
