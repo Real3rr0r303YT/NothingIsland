@@ -123,8 +123,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
             when (i.action) {
                 VOLUME_CHANGED -> onVolumeChanged()
                 Intent.ACTION_USER_PRESENT -> if (prefs.getBoolean(KEY_UNLOCK, true)) {
-                    view?.unlockSince = System.currentTimeMillis()
-                    flash(Mode.UNLOCK, 1700)
+                    unlocked()
                 }
                 Intent.ACTION_POWER_CONNECTED -> if (prefs.getBoolean(KEY_CHARGE, true)) {
                     view?.battery = getSystemService(BatteryManager::class.java)
@@ -257,7 +256,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
             Mode.CONTROL -> full to dp(220)
             Mode.TORCH -> (w0 + dp(84)).coerceAtMost(full) to h0
             // Face ID: the island turns into a square while it checks, like on the iPhone.
-            Mode.UNLOCK -> dp(112) to dp(112)
+            Mode.UNLOCK -> if (view?.faceUnlock == true) dp(112) to dp(112) else (w0 + dp(84)).coerceAtMost(full) to h0
             Mode.LIVE -> if (expanded) full to dp(128) else (w0 + dp(96)).coerceAtMost(full) to h0
             // Compact states keep the camera in the middle and add one "ear" on each side.
             Mode.VOLUME, Mode.CHARGE, Mode.RECORD -> (w0 + dp(84)).coerceAtMost(full) to h0
@@ -419,11 +418,29 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         if (added) render() else view?.invalidate()
     }
 
+    private fun unlocked() {
+        view?.faceUnlock = Island.faceUnlock(
+            // a biometric is set up but no fingerprint: that is the face
+            hasFace = Build.VERSION.SDK_INT >= 30 && runCatching {
+                getSystemService(android.hardware.biometrics.BiometricManager::class.java)
+                    ?.canAuthenticate(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK) ==
+                    android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS
+            }.getOrDefault(false),
+            // can't read the fingerprint list: assume one, so the plain padlock shows
+            hasFingerprint = runCatching {
+                @Suppress("DEPRECATION")
+                getSystemService(android.hardware.fingerprint.FingerprintManager::class.java)?.hasEnrolledFingerprints() ?: false
+            }.getOrDefault(true),
+        )
+        view?.unlockSince = System.currentTimeMillis()
+        flash(Mode.UNLOCK, if (view?.faceUnlock == true) 1700 else 1500)
+    }
+
     /** The playing session (Spotify, YouTube Music, ...), or a generic entry when audio plays without one. */
     /** Plays every state once: volume, charging, headphones, recording, music, player, notification. */
     private fun preview() {
         val steps = listOf<Pair<Long, () -> Unit>>(
-            0L to { view?.unlockSince = System.currentTimeMillis(); flash(Mode.UNLOCK, 1700) },
+            0L to { unlocked() },
             1700L to { view?.volume = 9; view?.volumeMax = 15; flash(Mode.VOLUME, 1800) },
             2600L to { view?.battery = 80; flash(Mode.CHARGE, 1800) },
             4400L to { view?.headset = Headset("AirPods 4", 80); flash(Mode.BLUETOOTH, 3000) },

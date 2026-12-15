@@ -63,6 +63,8 @@ class IslandView(context: Context) : View(context) {
     var beam = 0.5f
     /** When the phone was unlocked, for the unlock ring. */
     var unlockSince = 0L
+    /** Face ID square only for phones unlocked by face; fingerprint phones keep the padlock. */
+    var faceUnlock = false
     private var dragging = false
     private val choiceRects = Array(3) { RectF() }
     /** Width of the idle pill, i.e. the camera area that compact content must leave free. */
@@ -204,7 +206,7 @@ class IslandView(context: Context) : View(context) {
             Mode.CALL -> live?.let { drawCard(canvas, it, w) }
             Mode.LIVE -> live?.let { if (expanded) drawCard(canvas, it, w) else drawLive(canvas, it, w, h) }
             Mode.MEDIA -> media?.let { if (expanded) drawPlayer(canvas, it, w, h) else drawMini(canvas, it, w, h) }
-            Mode.UNLOCK -> drawUnlock(canvas, w, h)
+            Mode.UNLOCK -> if (faceUnlock) drawFace(canvas, w, h) else drawPadlock(canvas, w, h)
             Mode.CONTROL -> drawControl(canvas, w, h)
             Mode.TORCH -> drawLevel(canvas, ::torch, if (control >= 0.04f) "${(control * 100).roundToInt()}" else "", (control * 100).roundToInt(), 100, w, h)
             Mode.IDLE -> Unit
@@ -393,11 +395,39 @@ class IslandView(context: Context) : View(context) {
 
     // ---------- unlock & control ----------
 
+    /** A green ring closes around a check while the padlock's shackle lifts. */
+    private fun drawPadlock(c: Canvas, w: Float, h: Float) {
+        val p = ((System.currentTimeMillis() - unlockSince) / 700f).coerceIn(0f, 1f)
+        val lx = leftEar(w)
+        val s = h * 0.2f
+        val cy = h / 2 + s * 0.35f
+        c.drawRoundRect(lx - s, cy - s * 0.2f, lx + s, cy + s * 1.1f, s * 0.25f, s * 0.25f, white)
+        // shackle: lifts and swings open
+        val lift = s * 0.55f * p
+        tmp.set(lx - s * 0.65f, cy - s * 1.3f - lift, lx + s * 0.65f, cy + s * 0.1f - lift)
+        c.save(); c.rotate(-25f * p, lx - s * 0.65f, cy - lift)
+        c.drawArc(tmp, 180f, 180f, false, stroke)
+        c.drawLine(tmp.left, tmp.centerY(), tmp.left, cy - lift * 0.4f, stroke)
+        c.restore()
+        val rx = rightEar(w)
+        val rad = h * 0.3f
+        tmp.set(rx - rad, h / 2 - rad, rx + rad, h / 2 + rad)
+        val ring = Paint(stroke).apply { color = GREEN }
+        c.drawArc(tmp, -90f, 360f * p, false, ring)
+        if (p >= 1f) {
+            path.reset()
+            path.moveTo(rx - rad * 0.45f, h / 2)
+            path.lineTo(rx - rad * 0.1f, h / 2 + rad * 0.35f)
+            path.lineTo(rx + rad * 0.5f, h / 2 - rad * 0.35f)
+            c.drawPath(path, ring)
+        }
+    }
+
     /**
      * Face ID, like the iPhone: the square island shows the face glyph while it "looks", then the
      * corners turn green and the face becomes a check mark.
      */
-    private fun drawUnlock(c: Canvas, w: Float, h: Float) {
+    private fun drawFace(c: Canvas, w: Float, h: Float) {
         val p = ((System.currentTimeMillis() - unlockSince) / 1100f).coerceIn(0f, 1f)
         val cx = w / 2
         val cy = h / 2

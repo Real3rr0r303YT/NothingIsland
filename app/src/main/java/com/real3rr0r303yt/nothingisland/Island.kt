@@ -65,6 +65,9 @@ object Island {
     fun isEngineLib(entry: String): Boolean =
         entry.startsWith("lib/") && entry.substringAfterLast('/').lowercase() in engineLibs
 
+    /** Android can't say which biometric unlocked the phone, so the face animation only plays without fingerprints. */
+    fun faceUnlock(hasFace: Boolean, hasFingerprint: Boolean) = hasFace && !hasFingerprint
+
     /** 0..1 to a torch strength 1..[max]; 0 means off (the first few percent of the arc). */
     fun torchLevel(v: Float, max: Int): Int = if (v < 0.04f) 0 else (v * max).roundToInt().coerceIn(1, max.coerceAtLeast(1))
 

@@ -17,6 +17,13 @@ class IslandTest {
     }
 
     @Test
+    fun faceIdOnlyWithoutFingerprint() {
+        assertEquals(true, Island.faceUnlock(hasFace = true, hasFingerprint = false))
+        assertEquals(false, Island.faceUnlock(hasFace = true, hasFingerprint = true))
+        assertEquals(false, Island.faceUnlock(hasFace = false, hasFingerprint = false))
+    }
+
+    @Test
     fun torchFollowsTheArc() {
         assertEquals(0, Island.torchLevel(0f, 5))
         assertEquals(1, Island.torchLevel(0.1f, 5))
