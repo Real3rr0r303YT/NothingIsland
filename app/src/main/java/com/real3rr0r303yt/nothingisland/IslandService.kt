@@ -673,6 +673,8 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
 
     // ---------- long-press card: flashlight ----------
 
+    private val closeControl = Runnable { active -= Mode.CONTROL; render() }
+
     private val cameras by lazy { getSystemService(android.hardware.camera2.CameraManager::class.java) }
     private val torchId: String? by lazy {
         runCatching {
