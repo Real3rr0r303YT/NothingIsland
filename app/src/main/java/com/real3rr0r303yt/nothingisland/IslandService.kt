@@ -44,6 +44,7 @@ import android.widget.Chronometer
 import android.widget.FrameLayout
 import android.widget.TextView
 import java.util.function.Consumer
+import kotlin.math.roundToInt
 
 /**
  * The system keeps this listener bound while notification access is granted,
@@ -121,6 +122,10 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         override fun onReceive(c: Context, i: Intent) {
             when (i.action) {
                 VOLUME_CHANGED -> onVolumeChanged()
+                Intent.ACTION_USER_PRESENT -> if (prefs.getBoolean(KEY_UNLOCK, true)) {
+                    view?.unlockSince = System.currentTimeMillis()
+                    flash(Mode.UNLOCK, 1500)
+                }
                 Intent.ACTION_POWER_CONNECTED -> if (prefs.getBoolean(KEY_CHARGE, true)) {
                     view?.battery = getSystemService(BatteryManager::class.java)
                         .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
@@ -149,6 +154,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         val filter = IntentFilter().apply {
             addAction(VOLUME_CHANGED)
             addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_USER_PRESENT)
             addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
             addAction(BATTERY_LEVEL_CHANGED)
         }
@@ -198,15 +204,14 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         val (w, h) = targetSize(Mode.IDLE)
         v.pillW = w.toFloat()
         v.pillH = h.toFloat()
-        // Full screen width that never changes: only the drawn pill morphs, so it cannot jump sideways.
+        // As wide as the pill: beside it the status bar keeps its touches. Morphs widen it for a moment.
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT, h + dp(8),
+            w, h + dp(8),
             if (host != null) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY else WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
@@ -247,6 +252,8 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
             Mode.ALERT -> full to dp(74)
             Mode.BLUETOOTH -> full to dp(72)
             Mode.CALL -> full to dp(128)
+            Mode.CONTROL -> full.coerceAtMost(dp(270)) to dp(250)
+            Mode.UNLOCK -> (w0 + dp(84)).coerceAtMost(full) to h0
             Mode.LIVE -> if (expanded) full to dp(128) else (w0 + dp(96)).coerceAtMost(full) to h0
             // Compact states keep the camera in the middle and add one "ear" on each side.
             Mode.VOLUME, Mode.CHARGE, Mode.RECORD -> (w0 + dp(84)).coerceAtMost(full) to h0
@@ -264,7 +271,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         val changed = mode != v.mode || expanded != v.expanded
         v.mode = mode
         v.expanded = expanded
-        val animated = mode == Mode.MEDIA || mode == Mode.BLUETOOTH || mode == Mode.RECORD || mode == Mode.CALL
+        val animated = mode == Mode.MEDIA || mode == Mode.BLUETOOTH || mode == Mode.RECORD || mode == Mode.CALL || mode == Mode.UNLOCK
         v.live = if (mode == Mode.CALL) ringing else running.values.lastOrNull()
         if (animated) { if (!pulse.isStarted) pulse.start() } else pulse.cancel()
 
@@ -272,8 +279,8 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         val hidden = mode != Mode.CALL && IslandAccess.gaming && prefs.getBoolean(KEY_GAMING, true)
         v.visibility = if (hidden) View.GONE else View.VISIBLE
         val (tw, th) = targetSize(mode)
-        // Idle: touches go straight to the status bar underneath.
-        val flags = if (mode == Mode.IDLE || hidden) params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        // The idle pill takes touches too (hold for the control card, pull for quick settings).
+        val flags = if (hidden) params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         else params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
         val sw = v.pillW.toInt()
         val sh = v.pillH.toInt()
@@ -333,7 +340,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     // ---------- sources ----------
 
     private fun onVolumeChanged() {
-        if (!prefs.getBoolean(KEY_VOLUME, true)) return
+        if (!prefs.getBoolean(KEY_VOLUME, true) || Mode.CONTROL in active) return
         val cur = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
         if (cur == lastVolume) return // the broadcast also fires for other streams
         lastVolume = cur
@@ -412,8 +419,9 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     /** Plays every state once: volume, charging, headphones, recording, music, player, notification. */
     private fun preview() {
         val steps = listOf<Pair<Long, () -> Unit>>(
-            0L to { view?.volume = 9; view?.volumeMax = 15; flash(Mode.VOLUME, 1800) },
-            2200L to { view?.battery = 80; flash(Mode.CHARGE, 1800) },
+            0L to { view?.unlockSince = System.currentTimeMillis(); flash(Mode.UNLOCK, 1500) },
+            1700L to { view?.volume = 9; view?.volumeMax = 15; flash(Mode.VOLUME, 1800) },
+            2600L to { view?.battery = 80; flash(Mode.CHARGE, 1800) },
             4400L to { view?.headset = Headset("AirPods 4", 80); flash(Mode.BLUETOOTH, 3000) },
             7800L to { setRecording(true, System.currentTimeMillis() - 4000) },
             11000L to { setRecording(false); demoMedia = Media("Slide da Treme", "Melodica", true, 29000, 104000, controllable = false); refreshMedia() },
@@ -650,12 +658,68 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     }
 
     override fun onLongPress() {
-        if (view?.mode == Mode.MEDIA && !expanded) { expanded = true; render() } else onSwipeUp()
+        val v = view ?: return
+        if (v.mode == Mode.CALL) return
+        v.brightnessAllowed = Settings.System.canWrite(this)
+        openControl(if (v.brightnessAllowed) 0 else 1)
     }
+
+    // ---------- long-press card: brightness / volume ----------
+
+    private val closeControl = Runnable { active -= Mode.CONTROL; render() }
+
+    private fun openControl(target: Int) {
+        val v = view ?: return
+        v.controlTarget = target
+        v.control = if (target == 0) brightness() else
+            audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        active += Mode.CONTROL
+        keepControl()
+        render()
+    }
+
+    /** The card closes on its own a moment after the thumb lets go. */
+    private fun keepControl() {
+        main.removeCallbacks(closeControl)
+        main.postDelayed(closeControl, 3000)
+    }
+
+    override fun onControlTarget(target: Int) {
+        val v = view ?: return
+        if (target == 0 && !v.brightnessAllowed) {
+            // Brightness needs "Modify system settings"; send the user there once.
+            active -= Mode.CONTROL; render()
+            runCatching {
+                startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, android.net.Uri.parse("package:$packageName"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+            return
+        }
+        openControl(target)
+    }
+
+    override fun onControl(value: Float) {
+        val v = view ?: return
+        v.control = value
+        if (v.controlTarget == 0) {
+            if (v.brightnessAllowed) runCatching {
+                Settings.System.putInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+                Settings.System.putInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, Island.brightnessLevel(value))
+            }
+        } else {
+            val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, (value * max).roundToInt(), 0)
+        }
+        keepControl()
+        v.invalidate()
+    }
+
+    private fun brightness(): Float =
+        Island.brightnessValue(Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128))
 
     override fun onSwipeUp() {
         // A swiped-away ring keeps ringing; it only leaves the island.
-        active.removeAll(listOf(Mode.CALL, Mode.ALERT, Mode.VOLUME, Mode.CHARGE, Mode.BLUETOOTH))
+        active.removeAll(listOf(Mode.CALL, Mode.ALERT, Mode.VOLUME, Mode.CHARGE, Mode.BLUETOOTH, Mode.CONTROL))
         expanded = false
         refreshMedia()
         render()
@@ -718,6 +782,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         const val KEY_CALL = "call"
         const val KEY_CLOCK = "clock"
         const val KEY_GAMING = "gaming"
+        const val KEY_UNLOCK = "unlock"
         const val KEY_WIDTH = "width"
         const val KEY_HEIGHT = "height"
         const val KEY_Y = "y"

@@ -20,6 +20,8 @@ import android.view.View
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** The black pill. Fills its overlay window; the service animates the window size. */
@@ -35,6 +37,10 @@ class IslandView(context: Context) : View(context) {
         fun onVolume()
         fun onSwipeUp()
         fun onChoice(index: Int)
+        /** Long-press card: the thumb moved the arc to [value] 0..1. */
+        fun onControl(value: Float)
+        /** Long-press card: 0 brightness, 1 volume. */
+        fun onControlTarget(target: Int)
         /** A swipe down on the compact pill or beside a card: opens quick settings. */
         fun onPullDown()
     }
@@ -50,6 +56,14 @@ class IslandView(context: Context) : View(context) {
     var battery = 0
     var recordSince = 0L
     var live: Live? = null
+    /** Long-press card: arc value 0..1, what it controls, and whether brightness may be written. */
+    var control = 0f
+    var controlTarget = 0
+    var brightnessAllowed = false
+    /** When the phone was unlocked, for the unlock ring. */
+    var unlockSince = 0L
+    private val tabRects = Array(2) { RectF() }
+    private var dragging = false
     private val choiceRects = Array(3) { RectF() }
     /** Width of the idle pill, i.e. the camera area that compact content must leave free. */
     var cameraWidth = 0
@@ -141,6 +155,7 @@ class IslandView(context: Context) : View(context) {
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val ox = offsetX()
+        if (mode == Mode.CONTROL) { controlTouch(event, event.x - ox, event.y); return true }
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             val inside = event.x >= ox && event.x <= ox + pillW && event.y <= pillH
             outsideDownY = if (inside) -1f else event.y
@@ -189,6 +204,8 @@ class IslandView(context: Context) : View(context) {
             Mode.CALL -> live?.let { drawCard(canvas, it, w) }
             Mode.LIVE -> live?.let { if (expanded) drawCard(canvas, it, w) else drawLive(canvas, it, w, h) }
             Mode.MEDIA -> media?.let { if (expanded) drawPlayer(canvas, it, w, h) else drawMini(canvas, it, w, h) }
+            Mode.UNLOCK -> drawUnlock(canvas, w, h)
+            Mode.CONTROL -> drawControl(canvas, w, h)
             Mode.IDLE -> Unit
         }
         canvas.restore()
@@ -350,6 +367,110 @@ class IslandView(context: Context) : View(context) {
         c.drawText(t, rightEar(w) - mono.measureText(t) / 2, baseline(mono, h / 2), mono)
     }
 
+    // ---------- unlock & control ----------
+
+    /** A green ring closes around a check while the padlock's shackle lifts. */
+    private fun drawUnlock(c: Canvas, w: Float, h: Float) {
+        val p = ((System.currentTimeMillis() - unlockSince) / 700f).coerceIn(0f, 1f)
+        val lx = leftEar(w)
+        val s = h * 0.2f
+        val cy = h / 2 + s * 0.35f
+        c.drawRoundRect(lx - s, cy - s * 0.2f, lx + s, cy + s * 1.1f, s * 0.25f, s * 0.25f, white)
+        // shackle: lifts and swings open
+        val lift = s * 0.55f * p
+        tmp.set(lx - s * 0.65f, cy - s * 1.3f - lift, lx + s * 0.65f, cy + s * 0.1f - lift)
+        c.save(); c.rotate(-25f * p, lx - s * 0.65f, cy - lift)
+        c.drawArc(tmp, 180f, 180f, false, stroke)
+        c.drawLine(tmp.left, tmp.centerY(), tmp.left, cy - lift * 0.4f, stroke)
+        c.restore()
+        val rx = rightEar(w)
+        val rad = h * 0.3f
+        tmp.set(rx - rad, h / 2 - rad, rx + rad, h / 2 + rad)
+        val ring = Paint(stroke).apply { color = GREEN }
+        c.drawArc(tmp, -90f, 360f * p, false, ring)
+        if (p >= 1f) {
+            path.reset()
+            path.moveTo(rx - rad * 0.45f, h / 2)
+            path.lineTo(rx - rad * 0.1f, h / 2 + rad * 0.35f)
+            path.lineTo(rx + rad * 0.5f, h / 2 - rad * 0.35f)
+            c.drawPath(path, ring)
+        }
+    }
+
+    private fun arcGeometry(w: Float, h: Float) = Triple(w / 2, h * 0.6f, min(w, h) * 0.34f)
+
+    private fun controlTouch(e: MotionEvent, x: Float, y: Float) {
+        val l = listener ?: return
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val t = tabRects.indexOfFirst { it.contains(x, y) }
+                dragging = t < 0
+                if (t >= 0) l.onControlTarget(t) else controlAt(x, y)
+            }
+            MotionEvent.ACTION_MOVE -> if (dragging) controlAt(x, y)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> dragging = false
+        }
+    }
+
+    private fun controlAt(x: Float, y: Float) {
+        val (cx, cy, _) = arcGeometry(pillW, pillH)
+        listener?.onControl(Island.arcValue(x - cx, y - cy, ARC_START, ARC_SWEEP))
+    }
+
+    /**
+     * The long-press card from the video, done the Nothing way: a dot-matrix arc you drag with
+     * your thumb, red fill, the icon riding on the knob, and a switch between brightness and volume.
+     */
+    private fun drawControl(c: Canvas, w: Float, h: Float) {
+        // tabs: sun | speaker
+        val ty = 30 * dp
+        val tr = 16 * dp
+        for (i in 0..1) {
+            val tx = w / 2 + (i * 2 - 1) * 24 * dp
+            tabRects[i].set(tx - tr - 4 * dp, ty - tr - 4 * dp, tx + tr + 4 * dp, ty + tr + 4 * dp)
+            c.drawCircle(tx, ty, tr, if (i == controlTarget) white else chip)
+            val ip = if (i == controlTarget) Color.BLACK else Color.WHITE
+            if (i == 0) sun(c, tx, ty, tr * 0.42f, ip) else { stroke.color = ip; white.color = ip; speaker(c, tx, ty, tr * 0.42f); stroke.color = Color.WHITE; white.color = Color.WHITE }
+        }
+        val (cx, cy, rad) = arcGeometry(w, h)
+        // dot-matrix track
+        val dots = 33
+        for (k in 0 until dots) {
+            val a = Math.toRadians((ARC_START + ARC_SWEEP * k / (dots - 1)).toDouble())
+            val on = k.toFloat() / (dots - 1) <= control
+            c.drawCircle(cx + rad * cos(a).toFloat(), cy + rad * sin(a).toFloat(), 2.2f * dp, if (on) red else dim)
+        }
+        tmp.set(cx - rad, cy - rad, cx + rad, cy + rad)
+        val fill = Paint(redLine).apply { strokeWidth = 4 * dp; strokeCap = Paint.Cap.ROUND; alpha = 110 }
+        c.drawArc(tmp, ARC_START, ARC_SWEEP * control, false, fill)
+        // knob with the icon
+        val ka = Math.toRadians((ARC_START + ARC_SWEEP * control).toDouble())
+        val kx = cx + rad * cos(ka).toFloat()
+        val ky = cy + rad * sin(ka).toFloat()
+        c.drawCircle(kx, ky, 13 * dp, red)
+        if (controlTarget == 0) sun(c, kx, ky, 5 * dp, Color.WHITE) else speaker(c, kx, ky, 5 * dp)
+        // value
+        val pct = "${(control * 100).roundToInt()}"
+        val num = Paint(big).apply { textSize = 34 * dm.scaledDensity; typeface = Typeface.MONOSPACE; isFakeBoldText = true }
+        c.drawText(pct, cx - num.measureText(pct) / 2, baseline(num, cy - 4 * dp), num)
+        val label = when {
+            controlTarget == 1 -> "VOLUME"
+            brightnessAllowed -> "BRIGHTNESS"
+            else -> "TAP ☀ TO ALLOW"
+        }
+        c.drawText(label, cx - small.measureText(label) / 2, cy + 22 * dp, small)
+    }
+
+    private fun sun(c: Canvas, x: Float, y: Float, r: Float, color: Int) {
+        val p = Paint(stroke).apply { this.color = color; strokeWidth = 1.6f * dp }
+        c.drawCircle(x, y, r * 0.55f, p)
+        for (k in 0 until 8) {
+            val a = Math.toRadians(k * 45.0)
+            val cs = cos(a).toFloat(); val sn = sin(a).toFloat()
+            c.drawLine(x + cs * r * 0.95f, y + sn * r * 0.95f, x + cs * r * 1.4f, y + sn * r * 1.4f, p)
+        }
+    }
+
     // ---------- calls & clock ----------
 
     private fun time(l: Live) =
@@ -482,6 +603,8 @@ class IslandView(context: Context) : View(context) {
     companion object {
         const val RED = 0xFFD71921.toInt()
         const val GREEN = 0xFF30D158.toInt()
+        private const val ARC_START = 150f
+        private const val ARC_SWEEP = 240f
         private const val CHIP = 0xFF1C1C1C.toInt()
     }
 }

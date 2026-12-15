@@ -12,7 +12,9 @@ camera and morphs to show what's happening: music, volume, charging and notifica
 
 | State | What you see | Interaction |
 |---|---|---|
-| Idle | Small black pill around the camera | Touches pass through to the status bar |
+| Idle | Small black pill around the camera | Hold for the control card, pull down for quick settings |
+| Control card (hold the island) | Big card with a dot-matrix arc: drag it with your thumb for **brightness** or **volume** | Tap ☀ / 🔈 to switch, closes by itself |
+| Unlock | Padlock opens while a green ring closes around a check | — |
 | Any compact state | Only the pill takes touches; beside it the status bar works as usual | Pull down on the pill to open quick settings |
 | Gaming mode | The island hides while a game is in front (only a ringing call still shows) | Switch it off in the app |
 | Music (Spotify, YouTube Music, any player) | Album art on the left, red dot-matrix equalizer on the right | Tap to open the player |

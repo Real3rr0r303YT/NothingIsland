@@ -2,10 +2,11 @@ package com.real3rr0r303yt.nothingisland
 
 import android.graphics.Bitmap
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /** What the island shows. Higher [rank] wins when several are active. */
 /** LIVE is a running timer or call, CALL is one that rings. */
-enum class Mode(val rank: Int) { IDLE(0), MEDIA(1), LIVE(2), RECORD(3), CHARGE(4), BLUETOOTH(5), VOLUME(6), ALERT(7), CALL(8) }
+enum class Mode(val rank: Int) { IDLE(0), MEDIA(1), LIVE(2), RECORD(3), CHARGE(4), BLUETOOTH(5), VOLUME(6), UNLOCK(7), ALERT(8), CALL(9), CONTROL(10) }
 
 /** [controllable] is false when audio plays without a media session (e.g. TikTok); then only media keys work. */
 data class Media(
@@ -44,6 +45,22 @@ data class Headset(val name: String, val battery: Int = -1)
 object Island {
     /** Short events beat recording, recording beats media, media beats idle. */
     fun pick(active: Set<Mode>): Mode = active.maxByOrNull { it.rank } ?: Mode.IDLE
+
+    /**
+     * 0..1 along an arc that starts at [start] degrees (0 = right, clockwise) and sweeps [sweep] degrees.
+     * A touch in the gap below the arc snaps to the nearer end.
+     */
+    fun arcValue(dx: Float, dy: Float, start: Float, sweep: Float): Float {
+        val deg = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat()
+        val a = ((deg - start) % 360f + 360f) % 360f
+        if (a <= sweep) return a / sweep
+        return if (a > sweep + (360f - sweep) / 2) 0f else 1f
+    }
+
+    /** Arc 0..1 to the 0..255 brightness setting; squared so the low end is as fine as the eye is. */
+    fun brightnessLevel(v: Float): Int = (v.coerceIn(0f, 1f) * v.coerceIn(0f, 1f) * 254 + 1).roundToInt()
+
+    fun brightnessValue(level: Int): Float = kotlin.math.sqrt(((level - 1).coerceIn(0, 254)) / 254f)
 
     /** 83000 ms -> "1:23". */
     fun clock(ms: Long): String {

@@ -4,6 +4,25 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class IslandTest {
+
+    @Test
+    fun brightnessRoundTrips() {
+        assertEquals(1, Island.brightnessLevel(0f))
+        assertEquals(255, Island.brightnessLevel(1f))
+        assertEquals(0.5f, Island.brightnessValue(Island.brightnessLevel(0.5f)), 0.01f)
+    }
+
+    @Test
+    fun arcFollowsTheThumb() {
+        val eps = 0.01f
+        // Arc from lower left (150°) over the top to lower right (30°).
+        assertEquals(0f, Island.arcValue(-0.866f, 0.5f, 150f, 240f), eps)
+        assertEquals(0.5f, Island.arcValue(0f, -1f, 150f, 240f), eps)
+        assertEquals(1f, Island.arcValue(0.866f, 0.5f, 150f, 240f), eps)
+        // Straight down is in the gap: left half snaps to 0, right half to 1.
+        assertEquals(0f, Island.arcValue(-0.1f, 1f, 150f, 240f), eps)
+        assertEquals(1f, Island.arcValue(0.1f, 1f, 150f, 240f), eps)
+    }
     @Test fun liveClockAndButtons() {
         assertEquals("0:30", Island.liveTime(base = 30_000, countDown = true, now = 0))
         assertEquals("1:05", Island.liveTime(base = 0, countDown = false, now = 65_000))
