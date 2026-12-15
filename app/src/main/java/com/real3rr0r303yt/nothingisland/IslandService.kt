@@ -481,7 +481,6 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         val isCall = n.category == Notification.CATEGORY_CALL ||
             x.getString(Notification.EXTRA_TEMPLATE)?.contains("CallStyle") == true
         if (!isCall && !Island.isClock(n.category, sbn.packageName)) return false
-        android.util.Log.d("NIsland", "live ${sbn.packageName} cat=${n.category} ongoing=${sbn.isOngoing} fsi=${n.fullScreenIntent != null} drawn=${readViews(n)?.let { "${it.base}/${it.time}/${it.label}" }}")
         if (!prefs.getBoolean(if (isCall) KEY_CALL else KEY_CLOCK, true)) return false
 
         fun intent(name: String) = @Suppress("DEPRECATION") (x.getParcelable(name) as? PendingIntent)
@@ -492,8 +491,6 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
             ?: actions.firstOrNull { it.tone == -1 }?.intent
         val chrono = x.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER)
         val rings = if (isCall) answer != null else n.fullScreenIntent != null
-        // Missed calls, reminders and the like are ordinary notifications.
-        if (!rings && !sbn.isOngoing) { dropLive(sbn.key); return false }
 
         val choices = when {
             isCall -> listOfNotNull(
@@ -504,6 +501,10 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         }
         // Clock apps draw the time themselves (custom views), so it is in none of the extras.
         val drawn = if (chrono || isCall) null else readViews(n)
+        // Missed calls, reminders and the like are ordinary notifications. Running clock
+        // notifications are not always flagged ongoing, but they draw a time.
+        val ticking = chrono || drawn?.base != 0L || drawn.time.isNotEmpty()
+        if (!rings && !sbn.isOngoing && !(ticking && !isCall)) { dropLive(sbn.key); return false }
         val app = appLabel(sbn.packageName)
         val title = x.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: drawn?.label ?: app
         val text = x.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
