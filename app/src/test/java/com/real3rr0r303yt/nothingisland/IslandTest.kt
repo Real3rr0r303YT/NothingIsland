@@ -45,6 +45,16 @@ class IslandTest {
     }
 
     @Test
+    fun androidPopupsGoOffOnlyWhileTheIslandShowsNotifications() {
+        assertEquals(true, Island.hidePopups(enabled = true, alerts = true, wanted = true, shown = true, hidden = false))
+        assertEquals(false, Island.hidePopups(enabled = true, alerts = true, wanted = false, shown = true, hidden = false))
+        assertEquals(false, Island.hidePopups(enabled = true, alerts = false, wanted = true, shown = true, hidden = false))
+        assertEquals(false, Island.hidePopups(enabled = true, alerts = true, wanted = true, shown = false, hidden = false))
+        // a game hides the island: Android's pop-ups come back meanwhile
+        assertEquals(false, Island.hidePopups(enabled = true, alerts = true, wanted = true, shown = true, hidden = true))
+    }
+
+    @Test
     fun torchFollowsTheArc() {
         assertEquals(0, Island.torchLevel(0f, 5))
         assertEquals(1, Island.torchLevel(0.1f, 5))

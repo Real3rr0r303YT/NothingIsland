@@ -44,6 +44,10 @@ so the pill fits any camera cutout. Every part can be switched off.
    If the switch is greyed out: App info → ⋮ → *Allow restricted settings*. Without it the island falls back to **Draw over other apps**, below the status bar.
 3. Tap **PREVIEW ALL STATES** to see every animation once.
 4. Adjust the sliders until the pill sits on your camera.
+5. Optional, **Only island notifications**: hides Android's own pop-ups so each message shows once, on the island's glass.
+   Android lets an app change that only after one command from a PC (USB debugging on):
+   `adb shell pm grant com.real3rr0r303yt.nothingisland android.permission.WRITE_SECURE_SETTINGS`.
+   The pop-ups come back while a game hides the island and when the island or the switch is off. Turn the switch off before uninstalling.
 
 Android 8.0+ · tiny APK, no AndroidX, no Google libraries.
 

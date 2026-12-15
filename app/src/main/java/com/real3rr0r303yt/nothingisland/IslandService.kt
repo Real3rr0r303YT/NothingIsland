@@ -280,6 +280,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         lp = null
         touch = null
         tp = null
+        if (::prefs.isInitialized) applyPopups()
     }
 
     private fun targetSize(mode: Mode): Pair<Int, Int> {
@@ -323,6 +324,8 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         v.visibility = if (hidden) View.GONE else View.VISIBLE
         val (tw, th) = targetSize(mode)
         splitTo(if (hidden || expanded) null else Island.second(active, mode))
+        popupsHidden = hidden
+        applyPopups()
         // The idle pill takes touches too (hold for the control card, pull for quick settings).
         val tv: View = touch ?: v
         val tl = tp ?: params
@@ -389,6 +392,24 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         p.width = want
         p.height = tall
         runCatching { wm.updateViewLayout(t, p) }
+    }
+
+    private var popupsHidden = false
+
+    /**
+     * Turns Android's heads-up pop-ups off while the island shows notifications itself, and back on
+     * otherwise. Only possible after `adb shell pm grant <pkg> android.permission.WRITE_SECURE_SETTINGS`.
+     */
+    private fun applyPopups() {
+        val want = Island.hidePopups(
+            prefs.getBoolean(KEY_ENABLED, true), prefs.getBoolean(KEY_ALERTS, true),
+            prefs.getBoolean(KEY_NO_POPUPS, false), view != null, popupsHidden,
+        )
+        val state = getSharedPreferences(STATE, MODE_PRIVATE)
+        // remember that we switched them off, so we only ever switch back what we changed
+        if (want == state.getBoolean(KEY_POPUPS_OFF, false)) return
+        val ok = runCatching { Settings.Global.putInt(contentResolver, HEADS_UP, if (want) 0 else 1) }.isSuccess
+        if (ok) state.edit().putBoolean(KEY_POPUPS_OFF, want).apply()
     }
 
     /** Hands a touch from the invisible touch window to the island, in the island's own coordinates. */
@@ -952,6 +973,10 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         const val KEY_LAYER = "layer"
         const val KEY_ENABLED = "enabled"
         const val KEY_ALERTS = "alerts"
+        const val KEY_NO_POPUPS = "no_popups"
+        private const val KEY_POPUPS_OFF = "popups_off"
+        private const val STATE = "state"
+        private const val HEADS_UP = "heads_up_notifications_enabled"
         const val KEY_MEDIA = "media"
         const val KEY_VOLUME = "volume"
         const val KEY_CHARGE = "charge"

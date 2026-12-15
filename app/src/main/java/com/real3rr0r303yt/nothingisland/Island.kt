@@ -81,6 +81,10 @@ object Island {
     fun isEngineLib(entry: String): Boolean =
         entry.startsWith("lib/") && entry.substringAfterLast('/').lowercase() in engineLibs
 
+    /** Android's own pop-ups go off only while the island really shows notifications in their place. */
+    fun hidePopups(enabled: Boolean, alerts: Boolean, wanted: Boolean, shown: Boolean, hidden: Boolean) =
+        enabled && alerts && wanted && shown && !hidden
+
     /** Android can't say which biometric unlocked the phone, so the face animation only plays without fingerprints. */
     fun faceUnlock(hasFace: Boolean, hasFingerprint: Boolean) = hasFace && !hasFingerprint
 

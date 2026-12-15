@@ -27,6 +27,7 @@ class MainActivity : Activity() {
     private lateinit var overlayRow: Button
     private lateinit var accessRow: Button
     private lateinit var btRow: Button
+    private lateinit var popupRow: TextView
     private lateinit var layerRow: Button
     private val dp get() = resources.displayMetrics.density
 
@@ -61,6 +62,9 @@ class MainActivity : Activity() {
         col.addView(toggle("Island on", IslandService.KEY_ENABLED))
         col.addView(toggle("Music player", IslandService.KEY_MEDIA))
         col.addView(toggle("Notifications", IslandService.KEY_ALERTS))
+        col.addView(toggle("Only island notifications (hide Android pop-ups)", IslandService.KEY_NO_POPUPS, false))
+        popupRow = label("", 11f, grey = true)
+        col.addView(popupRow)
         col.addView(toggle("Volume bar", IslandService.KEY_VOLUME))
         col.addView(toggle("Charging", IslandService.KEY_CHARGE))
         col.addView(toggle("Headphones (Bluetooth)", IslandService.KEY_BLUETOOTH))
@@ -105,6 +109,9 @@ class MainActivity : Activity() {
         accessRow.text = (if (access) "●  " else "○  ") + "Notification access (music + alerts)"
         val bt = Build.VERSION.SDK_INT < 31 || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
         btRow.text = (if (bt) "●  " else "○  ") + "Nearby devices (headphone animation)"
+        val secure = checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") == PackageManager.PERMISSION_GRANTED
+        popupRow.text = if (secure) "Ready. Turn it off before uninstalling, so Android's pop-ups come back."
+        else "Needs a one-time command from a PC (USB debugging on):\nadb shell pm grant $packageName android.permission.WRITE_SECURE_SETTINGS"
         // Lets a running service attach once both permissions are there.
         prefs.edit().putLong(IslandService.KEY_POKE, System.nanoTime()).apply()
     }
@@ -137,11 +144,11 @@ class MainActivity : Activity() {
     }
 
     @Suppress("DEPRECATION") // android.widget.Switch keeps us free of AndroidX
-    private fun toggle(text: String, key: String) = Switch(this).apply {
+    private fun toggle(text: String, key: String, def: Boolean = true) = Switch(this).apply {
         this.text = text
         typeface = Typeface.MONOSPACE
         setTextColor(Color.WHITE)
-        isChecked = prefs.getBoolean(key, true)
+        isChecked = prefs.getBoolean(key, def)
         setPadding(0, (8 * dp).toInt(), 0, (8 * dp).toInt())
         setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean(key, on).apply() }
     }
