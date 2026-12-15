@@ -481,6 +481,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         val isCall = n.category == Notification.CATEGORY_CALL ||
             x.getString(Notification.EXTRA_TEMPLATE)?.contains("CallStyle") == true
         if (!isCall && !Island.isClock(n.category, sbn.packageName)) return false
+        android.util.Log.d("NIsland", "live ${sbn.packageName} cat=${n.category} ongoing=${sbn.isOngoing} fsi=${n.fullScreenIntent != null} drawn=${readViews(n)?.let { "${it.base}/${it.time}/${it.label}" }}")
         if (!prefs.getBoolean(if (isCall) KEY_CALL else KEY_CLOCK, true)) return false
 
         fun intent(name: String) = @Suppress("DEPRECATION") (x.getParcelable(name) as? PendingIntent)
