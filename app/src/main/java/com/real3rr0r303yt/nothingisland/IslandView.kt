@@ -39,8 +39,8 @@ class IslandView(context: Context) : View(context) {
         fun onChoice(index: Int)
         /** Long-press card: the thumb moved the arc to [value] 0..1. */
         fun onControl(value: Float)
-        /** Long-press card: 0 brightness, 1 volume. */
-        fun onControlTarget(target: Int)
+        /** Long-press card: tap in the middle switches the flashlight on or off. */
+        fun onControlToggle()
         /** A swipe down on the compact pill or beside a card: opens quick settings. */
         fun onPullDown()
     }
@@ -56,13 +56,11 @@ class IslandView(context: Context) : View(context) {
     var battery = 0
     var recordSince = 0L
     var live: Live? = null
-    /** Long-press card: arc value 0..1, what it controls, and whether brightness may be written. */
+    /** Long-press card: flashlight strength 0..1 on the arc, and whether the phone has a flash at all. */
     var control = 0f
-    var controlTarget = 0
-    var brightnessAllowed = false
+    var hasTorch = true
     /** When the phone was unlocked, for the unlock ring. */
     var unlockSince = 0L
-    private val tabRects = Array(2) { RectF() }
     private var dragging = false
     private val choiceRects = Array(3) { RectF() }
     /** Width of the idle pill, i.e. the camera area that compact content must leave free. */
@@ -403,9 +401,9 @@ class IslandView(context: Context) : View(context) {
         val l = listener ?: return
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                val t = tabRects.indexOfFirst { it.contains(x, y) }
-                dragging = t < 0
-                if (t >= 0) l.onControlTarget(t) else controlAt(x, y)
+                val (cx, cy, rad) = arcGeometry(pillW, pillH)
+                dragging = kotlin.math.hypot(x - cx, y - cy) > rad * 0.55f
+                if (dragging) controlAt(x, y) else l.onControlToggle()
             }
             MotionEvent.ACTION_MOVE -> if (dragging) controlAt(x, y)
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> dragging = false
@@ -418,20 +416,12 @@ class IslandView(context: Context) : View(context) {
     }
 
     /**
-     * The long-press card from the video, done the Nothing way: a dot-matrix arc you drag with
-     * your thumb, red fill, the icon riding on the knob, and a switch between brightness and volume.
+     * The long-press flashlight from the video, done the Nothing way: a dot-matrix arc you drag
+     * with your thumb for the strength, red fill, the light icon riding on the knob.
      */
     private fun drawControl(c: Canvas, w: Float, h: Float) {
-        // tabs: sun | speaker
-        val ty = 30 * dp
-        val tr = 16 * dp
-        for (i in 0..1) {
-            val tx = w / 2 + (i * 2 - 1) * 24 * dp
-            tabRects[i].set(tx - tr - 4 * dp, ty - tr - 4 * dp, tx + tr + 4 * dp, ty + tr + 4 * dp)
-            c.drawCircle(tx, ty, tr, if (i == controlTarget) white else chip)
-            val ip = if (i == controlTarget) Color.BLACK else Color.WHITE
-            if (i == 0) sun(c, tx, ty, tr * 0.42f, ip) else { stroke.color = ip; white.color = ip; speaker(c, tx, ty, tr * 0.42f); stroke.color = Color.WHITE; white.color = Color.WHITE }
-        }
+        val title = "FLASHLIGHT"
+        c.drawText(title, w / 2 - small.measureText(title) / 2, 28 * dp, small)
         val (cx, cy, rad) = arcGeometry(w, h)
         // dot-matrix track
         val dots = 33
@@ -448,16 +438,14 @@ class IslandView(context: Context) : View(context) {
         val kx = cx + rad * cos(ka).toFloat()
         val ky = cy + rad * sin(ka).toFloat()
         c.drawCircle(kx, ky, 13 * dp, red)
-        if (controlTarget == 0) sun(c, kx, ky, 5 * dp, Color.WHITE) else speaker(c, kx, ky, 5 * dp)
-        // value
-        val pct = "${(control * 100).roundToInt()}"
+        sun(c, kx, ky, 5 * dp, Color.WHITE)
+        // value; the middle is a switch
+        val on = control >= 0.04f
+        if (on) { red.alpha = 40; c.drawCircle(cx, cy, rad * 0.5f, red); red.alpha = 255 }
+        val pct = if (on) "${(control * 100).roundToInt()}" else "OFF"
         val num = Paint(big).apply { textSize = 34 * dm.scaledDensity; typeface = Typeface.MONOSPACE; isFakeBoldText = true }
         c.drawText(pct, cx - num.measureText(pct) / 2, baseline(num, cy - 4 * dp), num)
-        val label = when {
-            controlTarget == 1 -> "VOLUME"
-            brightnessAllowed -> "BRIGHTNESS"
-            else -> "TAP ☀ TO ALLOW"
-        }
+        val label = if (hasTorch) "TAP TO TURN ${if (on) "OFF" else "ON"}" else "NO FLASH"
         c.drawText(label, cx - small.measureText(label) / 2, cy + 22 * dp, small)
     }
 

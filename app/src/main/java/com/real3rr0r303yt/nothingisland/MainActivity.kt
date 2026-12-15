@@ -28,7 +28,6 @@ class MainActivity : Activity() {
     private lateinit var accessRow: Button
     private lateinit var btRow: Button
     private lateinit var layerRow: Button
-    private lateinit var brightRow: Button
     private val dp get() = resources.displayMetrics.density
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -56,8 +55,6 @@ class MainActivity : Activity() {
         col.addView(overlayRow)
         col.addView(accessRow)
         col.addView(btRow)
-        brightRow = button { startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName"))) }
-        col.addView(brightRow)
         col.addView(space())
 
         col.addView(label("02  SHOW", 12f, red = true))
@@ -82,7 +79,7 @@ class MainActivity : Activity() {
 
         col.addView(button("PREVIEW ALL STATES") { prefs.edit().putLong(IslandService.KEY_TEST, System.nanoTime()).apply() })
         col.addView(space())
-        col.addView(label("Tap: open / expand · Hold: brightness & volume · Pull down: quick settings · Swipe left/right: next/previous · Swipe up: hide · 100% offline, no internet permission · GPL-3.0", 11f, grey = true))
+        col.addView(label("Tap: open / expand · Hold: flashlight · Pull down: quick settings · Swipe left/right: next/previous · Swipe up: hide · 100% offline, no internet permission · GPL-3.0", 11f, grey = true))
 
         setContentView(ScrollView(this).apply { addView(col) })
         // `adb shell am start -n <pkg>/.MainActivity --ez preview true` runs the preview (used by CI screenshots).
@@ -105,7 +102,6 @@ class MainActivity : Activity() {
         accessRow.text = (if (access) "●  " else "○  ") + "Notification access (music + alerts)"
         val bt = Build.VERSION.SDK_INT < 31 || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
         btRow.text = (if (bt) "●  " else "○  ") + "Nearby devices (headphone animation)"
-        brightRow.text = (if (Settings.System.canWrite(this)) "●  " else "○  ") + "Modify system settings (brightness slider)"
         // Lets a running service attach once both permissions are there.
         prefs.edit().putLong(IslandService.KEY_POKE, System.nanoTime()).apply()
     }

@@ -6,10 +6,13 @@ import org.junit.Test
 class IslandTest {
 
     @Test
-    fun brightnessRoundTrips() {
-        assertEquals(1, Island.brightnessLevel(0f))
-        assertEquals(255, Island.brightnessLevel(1f))
-        assertEquals(0.5f, Island.brightnessValue(Island.brightnessLevel(0.5f)), 0.01f)
+    fun torchFollowsTheArc() {
+        assertEquals(0, Island.torchLevel(0f, 5))
+        assertEquals(1, Island.torchLevel(0.1f, 5))
+        assertEquals(3, Island.torchLevel(0.5f, 5))
+        assertEquals(5, Island.torchLevel(1f, 5))
+        // Phones without strength levels: any position above the off zone is simply on.
+        assertEquals(1, Island.torchLevel(0.3f, 1))
     }
 
     @Test

@@ -57,10 +57,8 @@ object Island {
         return if (a > sweep + (360f - sweep) / 2) 0f else 1f
     }
 
-    /** Arc 0..1 to the 0..255 brightness setting; squared so the low end is as fine as the eye is. */
-    fun brightnessLevel(v: Float): Int = (v.coerceIn(0f, 1f) * v.coerceIn(0f, 1f) * 254 + 1).roundToInt()
-
-    fun brightnessValue(level: Int): Float = kotlin.math.sqrt(((level - 1).coerceIn(0, 254)) / 254f)
+    /** Arc 0..1 to a torch strength 1..[max]; 0 means off (the first few percent of the arc). */
+    fun torchLevel(v: Float, max: Int): Int = if (v < 0.04f) 0 else (v * max).roundToInt().coerceIn(1, max.coerceAtLeast(1))
 
     /** 83000 ms -> "1:23". */
     fun clock(ms: Long): String {

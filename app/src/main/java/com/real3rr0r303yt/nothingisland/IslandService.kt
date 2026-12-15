@@ -162,6 +162,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         else registerReceiver(receiver, filter)
         audio.registerAudioPlaybackCallback(playbackCallback, main)
         IslandAccess.onGame = { main.post { render() } }
+        runCatching { cameras.registerTorchCallback(torchCallback, main) }
 
         val cn = ComponentName(this, IslandService::class.java)
         sessions = getSystemService(MediaSessionManager::class.java).also {
@@ -176,6 +177,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     override fun onListenerDisconnected() {
         runCatching { unregisterReceiver(receiver) }
         IslandAccess.onGame = null
+        runCatching { cameras.unregisterTorchCallback(torchCallback) }
         if (::audio.isInitialized) audio.unregisterAudioPlaybackCallback(playbackCallback)
         sessions?.removeOnActiveSessionsChangedListener(sessionsListener)
         controller?.unregisterCallback(mediaCallback)
@@ -340,7 +342,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     // ---------- sources ----------
 
     private fun onVolumeChanged() {
-        if (!prefs.getBoolean(KEY_VOLUME, true) || Mode.CONTROL in active) return
+        if (!prefs.getBoolean(KEY_VOLUME, true)) return
         val cur = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
         if (cur == lastVolume) return // the broadcast also fires for other streams
         lastVolume = cur
@@ -660,23 +662,57 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     override fun onLongPress() {
         val v = view ?: return
         if (v.mode == Mode.CALL) return
-        v.brightnessAllowed = Settings.System.canWrite(this)
-        openControl(if (v.brightnessAllowed) 0 else 1)
-    }
-
-    // ---------- long-press card: brightness / volume ----------
-
-    private val closeControl = Runnable { active -= Mode.CONTROL; render() }
-
-    private fun openControl(target: Int) {
-        val v = view ?: return
-        v.controlTarget = target
-        v.control = if (target == 0) brightness() else
-            audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        v.hasTorch = torchId != null
+        v.control = if (torchOn) torchValue() else 0f
         active += Mode.CONTROL
         keepControl()
         render()
     }
+
+    // ---------- long-press card: flashlight ----------
+
+    private val cameras by lazy { getSystemService(android.hardware.camera2.CameraManager::class.java) }
+    private val torchId: String? by lazy {
+        runCatching {
+            cameras.cameraIdList.firstOrNull {
+                cameras.getCameraCharacteristics(it).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            }
+        }.getOrNull()
+    }
+    private val torchMax: Int by lazy {
+        val id = torchId
+        if (Build.VERSION.SDK_INT < 33 || id == null) 1 else runCatching {
+            cameras.getCameraCharacteristics(id).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
+        }.getOrDefault(1)
+    }
+    private var torchOn = false
+    /** Strength the middle switch turns back on to. */
+    private var torchLast = 1f
+    private val torchCallback = object : android.hardware.camera2.CameraManager.TorchCallback() {
+        override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+            if (cameraId == torchId) torchOn = enabled
+        }
+    }
+
+    private fun torchValue(): Float {
+        val id = torchId ?: return 0f
+        if (torchMax <= 1 || Build.VERSION.SDK_INT < 33) return 1f
+        return runCatching { cameras.getTorchStrengthLevel(id).toFloat() / torchMax }.getOrDefault(1f)
+    }
+
+    private fun setTorch(value: Float) {
+        val id = torchId ?: return
+        val level = Island.torchLevel(value, torchMax)
+        runCatching {
+            when {
+                level == 0 -> cameras.setTorchMode(id, false)
+                torchMax > 1 && Build.VERSION.SDK_INT >= 33 -> cameras.turnOnTorchWithStrengthLevel(id, level)
+                else -> cameras.setTorchMode(id, true)
+            }
+        }
+    }
+
+    private val closeControl = Runnable { active -= Mode.CONTROL; render() }
 
     /** The card closes on its own a moment after the thumb lets go. */
     private fun keepControl() {
@@ -684,38 +720,18 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         main.postDelayed(closeControl, 3000)
     }
 
-    override fun onControlTarget(target: Int) {
-        val v = view ?: return
-        if (target == 0 && !v.brightnessAllowed) {
-            // Brightness needs "Modify system settings"; send the user there once.
-            active -= Mode.CONTROL; render()
-            runCatching {
-                startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, android.net.Uri.parse("package:$packageName"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }
-            return
-        }
-        openControl(target)
+    override fun onControlToggle() {
+        onControl(if ((view?.control ?: 0f) >= 0.04f) 0f else torchLast)
     }
 
     override fun onControl(value: Float) {
         val v = view ?: return
         v.control = value
-        if (v.controlTarget == 0) {
-            if (v.brightnessAllowed) runCatching {
-                Settings.System.putInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
-                Settings.System.putInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, Island.brightnessLevel(value))
-            }
-        } else {
-            val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-            audio.setStreamVolume(AudioManager.STREAM_MUSIC, (value * max).roundToInt(), 0)
-        }
+        if (value >= 0.04f) torchLast = value
+        setTorch(value)
         keepControl()
         v.invalidate()
     }
-
-    private fun brightness(): Float =
-        Island.brightnessValue(Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128))
 
     override fun onSwipeUp() {
         // A swiped-away ring keeps ringing; it only leaves the island.

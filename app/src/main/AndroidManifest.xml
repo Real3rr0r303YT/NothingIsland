@@ -3,8 +3,6 @@
 
     <!-- Draws the island over other apps. No INTERNET permission. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <!-- Brightness slider on the long-press card; granted by the user under "Modify system settings". -->
-    <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <!-- Headphone connect animation (AirPods, Nothing Ear/Buds). -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
