@@ -13,6 +13,14 @@ class IslandTest {
         assertEquals(Mode.CALL, Island.pick(setOf(Mode.ALERT, Mode.CALL, Mode.LIVE)))
     }
 
+    @Test fun readsClockText() {
+        assertEquals("04:59", Island.timeIn("Timer 04:59 left"))
+        assertEquals("1:02:03", Island.timeIn("1:02:03"))
+        assertEquals("", Island.timeIn("Uhr"))
+        assertEquals(true, Island.isPaused(listOf("Fortsetzen", "Löschen")))
+        assertEquals(false, Island.isPaused(listOf("Anhalten", "1 Min. hinzufügen")))
+    }
+
     @Test fun pickPrefersHighestRank() {
         assertEquals(Mode.IDLE, Island.pick(emptySet()))
         assertEquals(Mode.MEDIA, Island.pick(setOf(Mode.MEDIA)))

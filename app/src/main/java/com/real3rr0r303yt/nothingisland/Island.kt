@@ -57,6 +57,13 @@ object Island {
     fun isClock(category: String?, pkg: String): Boolean =
         category == "alarm" || category == "stopwatch" || pkg.contains("clock", ignoreCase = true)
 
+    /** "04:59" or "1:02:03" inside any text, else "". */
+    fun timeIn(text: CharSequence): String = Regex("\\d{1,3}(:\\d\\d)+").find(text)?.value ?: ""
+
+    /** A clock that offers to resume is standing still. */
+    fun isPaused(buttons: List<String>): Boolean =
+        buttons.any { b -> listOf("resume", "fortsetzen", "weiter", "start").any { b.contains(it, true) } }
+
     /** Accept / decline meaning of a notification button, by its label. */
     fun tone(label: String): Int = when {
         listOf("answer", "accept", "annehmen", "abheben").any { label.contains(it, true) } -> 1
