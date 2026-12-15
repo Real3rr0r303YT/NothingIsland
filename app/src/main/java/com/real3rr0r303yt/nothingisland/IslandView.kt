@@ -35,7 +35,7 @@ class IslandView(context: Context) : View(context) {
         fun onVolume()
         fun onSwipeUp()
         fun onChoice(index: Int)
-        /** A swipe down beside the pill, where the status bar would have taken it. */
+        /** A swipe down on the compact pill or beside a card: opens quick settings. */
         fun onPullDown()
     }
 
@@ -137,12 +137,14 @@ class IslandView(context: Context) : View(context) {
 
     private fun offsetX() = (width - pillW) / 2
     private var outsideDownY = -1f
+    private var pillDownY = -1f
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val ox = offsetX()
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             val inside = event.x >= ox && event.x <= ox + pillW && event.y <= pillH
             outsideDownY = if (inside) -1f else event.y
+            pillDownY = if (inside && !expanded) event.y else -1f
         }
         if (outsideDownY >= 0) {
             // Beside the pill: a swipe down still opens the notification shade.
@@ -151,6 +153,12 @@ class IslandView(context: Context) : View(context) {
                 listener?.onPullDown()
             }
             return true
+        }
+        // Pull down on the compact pill: control centre, like pulling the status bar.
+        if (pillDownY >= 0 && event.actionMasked == MotionEvent.ACTION_MOVE && event.y - pillDownY > 24 * dp) {
+            pillDownY = -1f
+            listener?.onPullDown()
+            event.action = MotionEvent.ACTION_CANCEL
         }
         val ev = MotionEvent.obtain(event).apply { offsetLocation(-ox, 0f) }
         gestures.onTouchEvent(ev)

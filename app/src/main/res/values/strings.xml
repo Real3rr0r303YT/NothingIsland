@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">NothingIsland</string>
-    <string name="access_desc">Draws the island above the status bar, like a real island. NothingIsland reads no screen content and has no internet permission.</string>
+    <string name="access_desc">Draws the island above the status bar, like a real island. It only checks which app is in front, to hide during games (gaming mode). NothingIsland reads no screen content and has no internet permission.</string>
 </resources>

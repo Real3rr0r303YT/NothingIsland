@@ -155,6 +155,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, RECEIVER_EXPORTED)
         else registerReceiver(receiver, filter)
         audio.registerAudioPlaybackCallback(playbackCallback, main)
+        IslandAccess.onGame = { main.post { render() } }
 
         val cn = ComponentName(this, IslandService::class.java)
         sessions = getSystemService(MediaSessionManager::class.java).also {
@@ -168,6 +169,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
 
     override fun onListenerDisconnected() {
         runCatching { unregisterReceiver(receiver) }
+        IslandAccess.onGame = null
         if (::audio.isInitialized) audio.unregisterAudioPlaybackCallback(playbackCallback)
         sessions?.removeOnActiveSessionsChangedListener(sessionsListener)
         controller?.unregisterCallback(mediaCallback)
@@ -266,9 +268,12 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         v.live = if (mode == Mode.CALL) ringing else running.values.lastOrNull()
         if (animated) { if (!pulse.isStarted) pulse.start() } else pulse.cancel()
 
+        // Gaming mode: the island steps aside while a game is in front; only a ringing call still shows.
+        val hidden = mode != Mode.CALL && IslandAccess.gaming && prefs.getBoolean(KEY_GAMING, true)
+        v.visibility = if (hidden) View.GONE else View.VISIBLE
         val (tw, th) = targetSize(mode)
         // Idle: touches go straight to the status bar underneath.
-        val flags = if (mode == Mode.IDLE) params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        val flags = if (mode == Mode.IDLE || hidden) params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         else params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
         val sw = v.pillW.toInt()
         val sh = v.pillH.toInt()
@@ -278,8 +283,9 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         }
         morph?.cancel()
         if (changed) v.contentAlpha = 0f
-        // Grow the window (height only, top-anchored) once, morph the pill inside, shrink at the end.
+        // Grow the window to full width while morphing (pill centred, so nothing jumps), shrink at the end.
         params.flags = flags
+        params.width = WindowManager.LayoutParams.MATCH_PARENT
         params.height = maxOf(params.height, th + dp(8))
         runCatching { wm.updateViewLayout(v, params) }
         morph = ValueAnimator.ofFloat(0f, 1f).apply {
@@ -305,6 +311,8 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
                     iv.pillH = th.toFloat()
                     iv.contentAlpha = 1f
                     p.height = th + dp(8)
+                    // Only the pill takes touches; beside it the status bar opens shade and quick settings as usual.
+                    p.width = tw
                     runCatching { wm.updateViewLayout(iv, p) }
                     iv.invalidate()
                 }
@@ -623,7 +631,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
     // ---------- touch ----------
 
     override fun onPullDown() {
-        IslandAccess.instance?.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
+        IslandAccess.instance?.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS)
     }
 
     override fun onTap() {
@@ -709,6 +717,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         const val KEY_RECORD = "record"
         const val KEY_CALL = "call"
         const val KEY_CLOCK = "clock"
+        const val KEY_GAMING = "gaming"
         const val KEY_WIDTH = "width"
         const val KEY_HEIGHT = "height"
         const val KEY_Y = "y"

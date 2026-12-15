@@ -67,6 +67,7 @@ class MainActivity : Activity() {
         col.addView(toggle("Screen recording", IslandService.KEY_RECORD))
         col.addView(toggle("Phone calls", IslandService.KEY_CALL))
         col.addView(toggle("Timer, stopwatch, alarm", IslandService.KEY_CLOCK))
+        col.addView(toggle("Gaming mode (hide while playing)", IslandService.KEY_GAMING))
         col.addView(space())
 
         col.addView(label("03  FIT YOUR CAMERA", 12f, red = true))
