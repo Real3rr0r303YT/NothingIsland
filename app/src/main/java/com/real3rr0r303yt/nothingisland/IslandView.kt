@@ -45,6 +45,8 @@ class IslandView(context: Context) : View(context) {
         fun onPullDown()
         /** Tap on the small bubble: its state takes the big pill. */
         fun onSecond()
+        /** A tap anywhere outside the island (home screen, an app). */
+        fun onOutside()
     }
 
     var listener: Listener? = null
@@ -166,6 +168,7 @@ class IslandView(context: Context) : View(context) {
     private var pillDownY = -1f
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) { listener?.onOutside(); return true }
         val ox = offsetX()
         if (mode == Mode.CONTROL) { controlTouch(event, event.x - ox, event.y); return true }
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
@@ -663,64 +666,49 @@ class IslandView(context: Context) : View(context) {
         }
     }
 
+    private val beamPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val oval = android.graphics.RectF()
+
     /**
-     * The flashlight card: the lamp at the top throws a dot-matrix light cone. The cone gets brighter
-     * with the strength and narrows or widens with the beam, like the iPhone's, in Nothing dots.
+     * The flashlight card, like iOS 18: the lamp at the top throws a soft white cone that ends in a
+     * curved line. Brightness makes the cone longer and brighter, the beam makes the curve wider.
      */
     private fun drawControl(c: Canvas, w: Float, h: Float) {
-        val on = control >= 0.04f
+        val on = hasTorch && control >= 0.04f
         val cx = w / 2
-        val y0 = 40 * dp
-        val y1 = h - 44 * dp
-        val top = 22 * dp
-        val bottom = 26 * dp + (w * 0.42f - 26 * dp) * beam
-        // light cone: soft glow plus a grid of dots that fades with distance
+        val y0 = 42 * dp
+        val reach = h - 30 * dp - y0
+        // off: a faint outline where the light would fall
+        val k = if (on) 0.3f + 0.7f * control else 0.55f
+        val y1 = y0 + reach * k
+        val top = 9 * dp
+        val rx = 28 * dp + (w * 0.36f - 28 * dp) * beam
+        val ry = rx * 0.16f
+        path.reset()
+        path.moveTo(cx - top, y0); path.lineTo(cx + top, y0)
+        path.lineTo(cx + rx, y1); path.lineTo(cx - rx, y1); path.close()
         if (on) {
-            path.reset()
-            path.moveTo(cx - top, y0); path.lineTo(cx + top, y0)
-            path.lineTo(cx + bottom, y1); path.lineTo(cx - bottom, y1); path.close()
-            val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = android.graphics.LinearGradient(0f, y0, 0f, y1,
-                    Color.argb((40 + 110 * control).toInt(), 255, 255, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP)
-            }
-            c.drawPath(path, glow)
+            beamPaint.shader = android.graphics.LinearGradient(0f, y0, 0f, y1 + ry,
+                Color.argb((120 + 120 * control).toInt(), 255, 255, 255), Color.argb((25 + 45 * control).toInt(), 255, 255, 255),
+                Shader.TileMode.CLAMP)
+            c.drawPath(path, beamPaint)
+            oval.set(cx - rx, y1 - ry, cx + rx, y1 + ry)
+            c.drawOval(oval, beamPaint)
+            beamPaint.shader = null
         }
-        val step = 9 * dp
-        var y = y0 + step / 2
-        while (y < y1) {
-            val t = (y - y0) / (y1 - y0)
-            val half = top + (bottom - top) * t
-            var x = cx - (half / step).toInt() * step
-            while (x <= cx + half) {
-                val a = if (on) ((1 - t * 0.8f) * (0.25f + 0.75f * control) * 255).toInt() else 30
-                white.alpha = a.coerceIn(0, 255)
-                c.drawCircle(x, y, 1.6f * dp, white)
-                x += step
-            }
-            y += step
-        }
-        white.alpha = 255
-        // lamp head
-        chip.color = 0xFF2A2A2A.toInt()
-        c.drawRoundRect(cx - 34 * dp, 18 * dp, cx + 34 * dp, y0, 10 * dp, 10 * dp, chip)
-        chip.color = CHIP
-        if (on) { red.alpha = 255; c.drawRoundRect(cx - 24 * dp, y0 - 6 * dp, cx + 24 * dp, y0 - 2 * dp, 2 * dp, 2 * dp, white) }
-        else c.drawRoundRect(cx - 24 * dp, y0 - 6 * dp, cx + 24 * dp, y0 - 2 * dp, 2 * dp, 2 * dp, dim)
-        // strength: a dot column on the right, red up to the level
-        val dots = 10
-        for (k in 0 until dots) {
-            val dy = y1 - k * (y1 - y0 - 10 * dp) / (dots - 1)
-            c.drawCircle(w - 22 * dp, dy, 3 * dp, if (on && (k + 1f) / dots <= control + 0.05f) red else dim)
-        }
-        // beam: focused <-> wide marker on the left
-        val bl = if (beam < 0.34f) "FOCUSED" else if (beam > 0.66f) "WIDE" else "MEDIUM"
-        c.save(); c.rotate(-90f, 22 * dp, (y0 + y1) / 2)
-        c.drawText(bl, 22 * dp - small.measureText(bl) / 2, (y0 + y1) / 2 + 4 * dp, small)
+        // the curved line at the end of the beam
+        oval.set(cx - rx, y1 - ry, cx + rx, y1 + ry)
+        rimPaint.strokeWidth = 2.5f * dp
+        rimPaint.color = if (on) Color.WHITE else 0x40FFFFFF
+        c.drawArc(oval, 0f, 180f, false, rimPaint)
+        // lamp at the top, lit or grey; drawn last, so path can be reused
+        white.alpha = if (on) 255 else 110
+        c.save(); c.rotate(180f, cx, 24 * dp) // head down, shining into the cone
+        torch(c, cx, 24 * dp, 11 * dp)
         c.restore()
-        val pct = if (!hasTorch) "NO FLASH" else if (on) "${(control * 100).roundToInt()}%" else "OFF"
-        c.drawText(pct, cx - mono.measureText(pct) / 2, h - 26 * dp, mono)
-        val hint = "↕ brightness  ·  ↔ beam  ·  tap on/off"
-        c.drawText(hint, cx - small.measureText(hint) / 2, h - 10 * dp, small)
+        white.alpha = 255
+        if (!hasTorch) c.drawText("NO FLASH", cx - small.measureText("NO FLASH") / 2, h - 12 * dp, small)
     }
 
     /** Small flashlight for the compact pill. */

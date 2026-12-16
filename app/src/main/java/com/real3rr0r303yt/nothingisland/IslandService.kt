@@ -247,13 +247,14 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         }
         // As wide as the pill: beside it the status bar keeps its touches.
         val params = if (host != null) layout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
-        else layout(w, 0)
+        // The touchable window also hears a tap anywhere else: that switches a lit flashlight off.
+        else layout(w, WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH)
         try {
             wm.addView(v, params)
             view = v
             lp = params
             if (host != null) {
-                val tparams = layout(w, 0)
+                val tparams = layout(w, WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH)
                 val t = View(host).apply { setOnTouchListener { _, ev -> forwardTouch(ev) } }
                 wm.addView(t, tparams)
                 touch = t
@@ -448,6 +449,14 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
             })
             start()
         }
+    }
+
+    override fun onOutside() {
+        if (!torchOn && Mode.CONTROL !in active) return
+        if (torchOn) setTorch(0f)
+        main.removeCallbacks(closeControl)
+        active -= Mode.CONTROL
+        render()
     }
 
     override fun onSecond() {
