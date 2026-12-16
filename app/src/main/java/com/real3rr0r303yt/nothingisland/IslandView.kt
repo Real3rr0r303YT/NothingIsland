@@ -118,6 +118,17 @@ class IslandView(context: Context) : View(context) {
     private val tmp = RectF()
     private val matrix = Matrix()
 
+    /** Our own, shorter hold: Android's long press waits 400 ms or more (longer with a slow touch-and-hold setting). */
+    private val press = Runnable {
+        performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+        val cancel = MotionEvent.obtain(0, 0, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+        gestures.onTouchEvent(cancel) // the rest of this touch is no tap
+        cancel.recycle()
+        listener?.onLongPress()
+    }
+    private var pressX = 0f
+    private var pressY = 0f
+
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent) = true
 
@@ -140,10 +151,6 @@ class IslandView(context: Context) : View(context) {
             return true
         }
 
-        override fun onLongPress(e: MotionEvent) {
-            listener?.onLongPress()
-        }
-
         override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
             val l = listener ?: return false
             if (abs(vx) > abs(vy) && mode == Mode.MEDIA) {
@@ -153,7 +160,7 @@ class IslandView(context: Context) : View(context) {
             }
             return true
         }
-    })
+    }).apply { setIsLongpressEnabled(false) }
 
     private fun text(sp: Float, bold: Boolean, color: Int, face: Typeface) = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         this.color = color
@@ -197,6 +204,11 @@ class IslandView(context: Context) : View(context) {
             pillDownY = -1f
             listener?.onPullDown()
             event.action = MotionEvent.ACTION_CANCEL
+        }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { pressX = event.x; pressY = event.y; removeCallbacks(press); postDelayed(press, HOLD_MS) }
+            MotionEvent.ACTION_MOVE -> if (kotlin.math.hypot(event.x - pressX, event.y - pressY) > 10 * dp) removeCallbacks(press)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> removeCallbacks(press)
         }
         val ev = MotionEvent.obtain(event).apply { offsetLocation(-ox, 0f) }
         gestures.onTouchEvent(ev)
@@ -671,17 +683,17 @@ class IslandView(context: Context) : View(context) {
     private val oval = android.graphics.RectF()
 
     /**
-     * The flashlight card, like iOS 18: the lamp at the top throws a soft white cone that ends in a
-     * curved line. Brightness makes the cone longer and brighter, the beam makes the curve wider.
+     * The flashlight card, like iOS 18: the lamp at the bottom throws a soft white cone upwards that ends
+     * in a curved line. Brightness makes the cone longer and brighter, the beam makes the curve wider.
      */
     private fun drawControl(c: Canvas, w: Float, h: Float) {
         val on = hasTorch && control >= 0.04f
         val cx = w / 2
-        val y0 = 42 * dp
-        val reach = h - 30 * dp - y0
+        val y0 = h - 42 * dp
+        val reach = y0 - 30 * dp
         // off: a faint outline where the light would fall
         val k = if (on) 0.3f + 0.7f * control else 0.55f
-        val y1 = y0 + reach * k
+        val y1 = y0 - reach * k
         val top = 9 * dp
         val rx = 28 * dp + (w * 0.36f - 28 * dp) * beam
         val ry = rx * 0.16f
@@ -689,7 +701,7 @@ class IslandView(context: Context) : View(context) {
         path.moveTo(cx - top, y0); path.lineTo(cx + top, y0)
         path.lineTo(cx + rx, y1); path.lineTo(cx - rx, y1); path.close()
         if (on) {
-            beamPaint.shader = android.graphics.LinearGradient(0f, y0, 0f, y1 + ry,
+            beamPaint.shader = android.graphics.LinearGradient(0f, y0, 0f, y1 - ry,
                 Color.argb((120 + 120 * control).toInt(), 255, 255, 255), Color.argb((25 + 45 * control).toInt(), 255, 255, 255),
                 Shader.TileMode.CLAMP)
             c.drawPath(path, beamPaint)
@@ -701,14 +713,12 @@ class IslandView(context: Context) : View(context) {
         oval.set(cx - rx, y1 - ry, cx + rx, y1 + ry)
         rimPaint.strokeWidth = 2.5f * dp
         rimPaint.color = if (on) Color.WHITE else 0x40FFFFFF
-        c.drawArc(oval, 0f, 180f, false, rimPaint)
-        // lamp at the top, lit or grey; drawn last, so path can be reused
+        c.drawArc(oval, 180f, 180f, false, rimPaint)
+        // lamp at the bottom, head up into the cone, lit or grey; drawn last, so path can be reused
         white.alpha = if (on) 255 else 110
-        c.save(); c.rotate(180f, cx, 24 * dp) // head down, shining into the cone
-        torch(c, cx, 24 * dp, 11 * dp)
-        c.restore()
+        torch(c, cx, h - 26 * dp, 11 * dp)
         white.alpha = 255
-        if (!hasTorch) c.drawText("NO FLASH", cx - small.measureText("NO FLASH") / 2, h - 12 * dp, small)
+        if (!hasTorch) c.drawText("NO FLASH", cx - small.measureText("NO FLASH") / 2, 22 * dp, small)
     }
 
     /** Small flashlight for the compact pill. */
@@ -860,6 +870,8 @@ class IslandView(context: Context) : View(context) {
     private fun baseline(p: Paint, centerY: Float) = centerY - (p.descent() + p.ascent()) / 2
 
     companion object {
+        /** Hold time that opens the flashlight; iOS feels about this quick. */
+        const val HOLD_MS = 280L
         const val RED = 0xFFD71921.toInt()
         const val GREEN = 0xFF30D158.toInt()
         private const val CHIP = 0xFF1C1C1C.toInt()

@@ -847,7 +847,12 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
 
     override fun onLongPress() {
         val v = view ?: return
-        if (v.mode == Mode.CALL || !prefs.getBoolean(KEY_TORCH, true)) return
+        // Like iOS: holding music, a timer or anything else opens that; the flashlight only from the free island.
+        if (v.mode != Mode.IDLE && v.mode != Mode.TORCH) {
+            if (v.mode == Mode.MEDIA || v.mode == Mode.LIVE) { if (!expanded) onTap() }
+            return
+        }
+        if (!prefs.getBoolean(KEY_TORCH, true)) return
         v.hasTorch = torchId != null
         v.control = if (torchOn) torchValue() else 0f
         active += Mode.CONTROL
