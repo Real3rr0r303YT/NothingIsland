@@ -674,6 +674,8 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         if (checkRecording(sbn, posted = true)) return
         if (checkLive(sbn)) return
         if (!prefs.getBoolean(KEY_ALERTS, true)) return
+        // Android's own low battery notice: the island already shows its red battery for it.
+        if (sbn.packageName == "com.android.systemui" && sbn.tag == "low_battery" && prefs.getBoolean(KEY_LOW_BATTERY, true)) return
         val n = sbn.notification
         if (sbn.packageName == packageName || sbn.isOngoing ||
             (n.flags and Notification.FLAG_GROUP_SUMMARY) != 0 ||
