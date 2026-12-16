@@ -13,8 +13,8 @@ camera and morphs to show what's happening: music, volume, charging and notifica
 | State | What you see | Interaction |
 |---|---|---|
 | Idle | Small black pill around the camera | Hold for the control card, pull down for quick settings |
-| Flashlight (hold the island) | Like the iPhone: a lamp throws a dot-matrix light cone | Swipe up/down for strength, left/right to narrow or widen the cone (picture only: Android cannot steer the beam), tap for on/off |
-| Flashlight on | Torch icon and strength ring stay in the island, however it was switched on | Tap to open the card |
+| Flashlight (hold the island) | Like iOS 18: the lamp throws a soft light cone that ends in a curved line; brighter = longer, wider beam = wider curve | Swipe up/down for strength, left/right to narrow or widen the cone (picture only: Android cannot steer the beam), tap for on/off |
+| Flashlight on | Torch icon and strength ring stay in the island, however it was switched on | Tap to open the card; a tap anywhere outside the island switches it off |
 | Unlock | Fingerprint phones: padlock opens while a green ring closes around a check. Face-unlock phones without fingerprint: Face ID style square with a green check | Can be switched off |
 | Any compact state | Only the pill takes touches; beside it the status bar works as usual | Pull down on the pill to open quick settings |
 | Ring / silent | Switching the ringer shows a bell with "Ring", "Vibrate" or a red crossed bell with "Silent" | Can be switched off |
