@@ -208,6 +208,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         controller = null
         if (::prefs.isInitialized) prefs.unregisterOnSharedPreferenceChangeListener(this)
         main.removeCallbacksAndMessages(null)
+        if (Glyphs.target != null) glyphs.release()
         detach()
     }
 
@@ -805,6 +806,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         when {
             key == KEY_LAYER -> { detach(); attach() }
             key == KEY_TEST -> preview()
+            key == KEY_GLYPH -> glyph(if (torchOn) torchValue() else 0f)
             !p.getBoolean(KEY_ENABLED, true) -> detach()
             view == null -> attach()
             else -> {
@@ -888,6 +890,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
             // Like iOS: a lit flashlight stays in the island, however it was switched on.
             view?.let { if (enabled && Mode.CONTROL !in active) it.control = torchValue() }
             if (enabled && prefs.getBoolean(KEY_TORCH, true)) active += Mode.TORCH else active -= Mode.TORCH
+            glyph(if (enabled) torchValue() else 0f)
             render()
         }
     }
@@ -898,7 +901,16 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         return runCatching { cameras.getTorchStrengthLevel(id).toFloat() / torchMax }.getOrDefault(1f)
     }
 
+    private val glyphs by lazy { Glyphs(this) }
+
+    /** The back Glyphs follow the flashlight when the switch is on (Nothing phones only). */
+    private fun glyph(value: Float) {
+        if (Glyphs.target == null) return
+        glyphs.set(if (prefs.getBoolean(KEY_GLYPH, false)) value else 0f)
+    }
+
     private fun setTorch(value: Float) {
+        glyph(if (value < 0.04f) 0f else value)
         val id = torchId ?: return
         val level = Island.torchLevel(value, torchMax)
         runCatching {
@@ -1001,6 +1013,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         const val KEY_GAMING = "gaming"
         const val KEY_UNLOCK = "unlock"
         const val KEY_TORCH = "torch"
+        const val KEY_GLYPH = "glyph"
         const val KEY_RINGER = "ringer"
         const val KEY_MIC = "mic"
         const val KEY_WIDTH = "width"

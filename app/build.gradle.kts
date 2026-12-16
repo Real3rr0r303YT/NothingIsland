@@ -1,3 +1,6 @@
+import java.net.URI
+import java.security.MessageDigest
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -12,8 +15,8 @@ android {
         applicationId = "com.real3rr0r303yt.nothingisland"
         minSdk = 26
         targetSdk = 35
-        versionCode = 19
-        versionName = "1.9.5"
+        versionCode = 20
+        versionName = "1.9.6"
     }
 
     // Release key comes from CI secrets (see release.yml); local builds fall back to the debug key.
@@ -49,6 +52,22 @@ android {
     }
 }
 
+// Nothing's Glyph Developer Kit (back lights as a second flashlight). Nothing publishes it without a
+// licence, so it is fetched at build time from their repo, pinned by hash, and never committed.
+val glyphSdk = file("libs/glyph-matrix-sdk-2.0.aar").also { f ->
+    if (!f.exists()) {
+        f.parentFile.mkdirs()
+        URI("https://raw.githubusercontent.com/Nothing-Developer-Programme/Glyph-Developer-Kit/main/sdk/glyph-matrix-sdk-2.0.aar")
+            .toURL().openStream().use { input -> f.outputStream().use { input.copyTo(it) } }
+    }
+    val sha = MessageDigest.getInstance("SHA-256").digest(f.readBytes()).joinToString("") { "%02x".format(it) }
+    if (sha != "329393019db5f0f987c6245855d13fa273d06756c68829ca0f6ae686ba336da1") {
+        f.delete()
+        error("Glyph SDK changed upstream; review it, then update the hash in app/build.gradle.kts")
+    }
+}
+
 dependencies {
+    implementation(files(glyphSdk))
     testImplementation(libs.junit)
 }

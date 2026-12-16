@@ -15,6 +15,7 @@ camera and morphs to show what's happening: music, volume, charging and notifica
 | Idle | Small black pill around the camera | Hold for the control card, pull down for quick settings |
 | Flashlight (hold the free island) | Like iOS 18: the lamp at the bottom throws a soft light cone upwards that ends in a curved line; brighter = longer, wider beam = wider curve | Swipe up/down for strength, left/right to narrow or widen the cone (picture only: Android cannot steer the beam), tap for on/off |
 | Flashlight on | Torch icon and strength ring stay in the island, however it was switched on | Tap to open the card; a tap anywhere outside the island switches it off |
+| Glyph lights (Nothing phones) | Optional switch: the back Glyphs light up with the flashlight and follow its strength | Phone (1), (2), (2a), (2a) Plus, (3a), (3a) Pro, Android 14+ |
 | Unlock | Fingerprint phones: padlock opens while a green ring closes around a check. Face-unlock phones without fingerprint: Face ID style square with a green check | Can be switched off |
 | Any compact state | Only the pill takes touches; beside it the status bar works as usual | Pull down on the pill to open quick settings |
 | Ring / silent | Switching the ringer shows a bell with "Ring", "Vibrate" or a red crossed bell with "Silent" | Can be switched off |
@@ -62,6 +63,8 @@ Android 8.0+ · tiny APK, no AndroidX, no Google libraries.
 ```powershell
 ./gradlew testDebugUnitTest assembleDebug
 ```
+
+The build fetches Nothing's [Glyph Developer Kit](https://github.com/Nothing-Developer-Programme/Glyph-Developer-Kit) AAR into `app/libs/` (pinned by SHA-256, not committed: Nothing ships it without a licence).
 
 Push a tag like `v1.0.0` and GitHub Actions publishes the APK and `SHA256SUMS.txt` as a release.
 

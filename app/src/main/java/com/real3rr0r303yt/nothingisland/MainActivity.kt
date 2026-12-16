@@ -76,6 +76,7 @@ class MainActivity : Activity() {
         col.addView(toggle("Gaming mode (hide while playing)", IslandService.KEY_GAMING))
         col.addView(toggle("Unlock animation (Face ID style)", IslandService.KEY_UNLOCK))
         col.addView(toggle("Flashlight (hold the island)", IslandService.KEY_TORCH))
+        if (Glyphs.target != null) col.addView(toggle("Glyph lights with the flashlight", IslandService.KEY_GLYPH, false))
         col.addView(space())
 
         col.addView(label("03  FIT YOUR CAMERA", 12f, red = true))

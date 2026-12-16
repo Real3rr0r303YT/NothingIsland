@@ -11,6 +11,10 @@
     <uses-permission android:name="android.permission.DETECT_SCREEN_RECORDING" />
     <!-- only to ask whether fingerprints are set up (Face ID animation or padlock) -->
     <uses-permission android:name="android.permission.USE_FINGERPRINT" />
+    <!-- Nothing phones: light the back Glyphs with the flashlight (optional switch). -->
+    <uses-permission android:name="com.nothing.ketchum.permission.ENABLE" />
+    <!-- The Glyph SDK says API 33; it is only called on Android 14+ Nothing phones. -->
+    <uses-sdk tools:overrideLibrary="com.nothing.thirdparty" />
     <!-- Optional, granted once by adb: turns Android's own pop-up notifications off while the island shows them. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
 
@@ -27,6 +31,9 @@
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:theme="@style/AppTheme">
+
+        <!-- Glyph SDK: "test" works while Glyph debug mode is on; from Android 16 no key is checked. -->
+        <meta-data android:name="NothingKey" android:value="test" />
 
         <activity
             android:name=".MainActivity"
