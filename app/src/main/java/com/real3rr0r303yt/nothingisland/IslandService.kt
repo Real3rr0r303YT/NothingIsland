@@ -3,6 +3,7 @@ package com.real3rr0r303yt.nothingisland
 import android.animation.ValueAnimator
 import android.app.ActivityOptions
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
@@ -138,7 +139,8 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         override fun onReceive(c: Context, i: Intent) {
             when (i.action) {
                 VOLUME_CHANGED -> onVolumeChanged()
-                AudioManager.RINGER_MODE_CHANGED_ACTION -> if (!isInitialStickyBroadcast && prefs.getBoolean(KEY_RINGER, true)) {
+                // Do Not Disturb also flips the ringer; then the island shows Do Not Disturb, not "Silent".
+                AudioManager.RINGER_MODE_CHANGED_ACTION -> if (!isInitialStickyBroadcast && prefs.getBoolean(KEY_RINGER, true) && Mode.FOCUS !in active) {
                     view?.ringer = audio.ringerMode
                     flash(Mode.RINGER, 2000)
                 }
@@ -151,6 +153,18 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
                     flash(Mode.CHARGE, 3000)
                 }
                 BluetoothDevice.ACTION_ACL_CONNECTED -> onHeadset(i)
+                Intent.ACTION_BATTERY_LOW -> if (prefs.getBoolean(KEY_LOW_BATTERY, true)) {
+                    // the sticky battery broadcast holds the level that triggered the warning
+                    val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                    val level = b?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+                    val scale = b?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+                    if (level >= 0) { view?.battery = level * 100 / scale.coerceAtLeast(1); flash(Mode.BATTERY, 3500) }
+                }
+                NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> if (prefs.getBoolean(KEY_FOCUS, true)) {
+                    view?.focus = Island.focusOn(getSystemService(NotificationManager::class.java).currentInterruptionFilter)
+                    active -= Mode.RINGER
+                    flash(Mode.FOCUS, 2000)
+                }
                 BATTERY_LEVEL_CHANGED -> {
                     val level = i.getIntExtra(EXTRA_BATTERY_LEVEL, -1)
                     val hs = view?.headset
@@ -176,6 +190,8 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
             addAction(Intent.ACTION_POWER_CONNECTED)
             addAction(Intent.ACTION_USER_PRESENT)
             addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+            addAction(Intent.ACTION_BATTERY_LOW)
+            addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
             addAction(BATTERY_LEVEL_CHANGED)
         }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, RECEIVER_EXPORTED)
@@ -301,6 +317,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
             // Compact states keep the camera in the middle and add one "ear" on each side.
             Mode.VOLUME, Mode.CHARGE, Mode.RECORD -> (w0 + dp(84)).coerceAtMost(full) to h0
             Mode.RINGER -> (w0 + dp(130)).coerceAtMost(full) to h0
+            Mode.FOCUS, Mode.BATTERY -> (w0 + dp(110)).coerceAtMost(full) to h0
             Mode.MIC -> (w0 + dp(140)).coerceAtMost(full) to h0
             Mode.MEDIA -> if (expanded) full to dp(196) else (w0 + dp(76)).coerceAtMost(full) to h0
             Mode.IDLE -> w0 to h0
@@ -617,6 +634,8 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
                 show(Live("demo", false, "Timer", "Clock", base = System.currentTimeMillis() + 300_000, countDown = true), false)
             },
             52000L to { dropLive("demo"); demoMedia = null; favor = null; refreshMedia() },
+            53000L to { view?.focus = true; flash(Mode.FOCUS, 2000) },
+            55500L to { view?.battery = 20; flash(Mode.BATTERY, 2500) },
         )
         steps.forEach { (at, step) -> main.postDelayed(step, at) }
     }
@@ -1015,6 +1034,8 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         const val KEY_TORCH = "torch"
         const val KEY_GLYPH = "glyph"
         const val KEY_RINGER = "ringer"
+        const val KEY_FOCUS = "focus"
+        const val KEY_LOW_BATTERY = "low_battery"
         const val KEY_MIC = "mic"
         const val KEY_WIDTH = "width"
         const val KEY_HEIGHT = "height"

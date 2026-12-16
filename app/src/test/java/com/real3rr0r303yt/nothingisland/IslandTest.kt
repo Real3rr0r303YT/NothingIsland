@@ -6,6 +6,15 @@ import org.junit.Test
 class IslandTest {
 
     @Test
+    fun doNotDisturbIsEveryStricterFilter() {
+        assertEquals(false, Island.focusOn(0)) // unknown
+        assertEquals(false, Island.focusOn(1)) // all
+        assertEquals(true, Island.focusOn(2)) // priority only
+        assertEquals(true, Island.focusOn(3)) // none
+        assertEquals(true, Island.focusOn(4)) // alarms only
+    }
+
+    @Test
     fun spotsGamesThatHideIt() {
         assertEquals(true, Island.isGamePackage("com.supercell.brawlstars"))
         assertEquals(true, Island.isGamePackage("com.roblox.client"))

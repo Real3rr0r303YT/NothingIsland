@@ -7,7 +7,7 @@ import kotlin.math.roundToInt
 /** What the island shows. Higher [rank] wins when several are active. */
 /** LIVE is a running timer or call, CALL is one that rings. */
 /** MIC is an app recording with the microphone (voice memo), RINGER the ring / silent switch. */
-enum class Mode(val rank: Int) { IDLE(0), MEDIA(1), TORCH(2), LIVE(3), MIC(4), RECORD(4), CHARGE(5), BLUETOOTH(6), VOLUME(7), RINGER(7), UNLOCK(8), ALERT(9), CALL(10), CONTROL(11) }
+enum class Mode(val rank: Int) { IDLE(0), MEDIA(1), TORCH(2), LIVE(3), MIC(4), RECORD(4), CHARGE(5), BLUETOOTH(6), VOLUME(7), RINGER(7), FOCUS(7), BATTERY(7), UNLOCK(8), ALERT(9), CALL(10), CONTROL(11) }
 
 /** [controllable] is false when audio plays without a media session (e.g. TikTok); then only media keys work. */
 data class Media(
@@ -44,6 +44,9 @@ data class Headset(val name: String, val battery: Int = -1)
 
 /** Pure logic, unit-tested without a device. */
 object Island {
+    /** Do Not Disturb is on for every filter stricter than "all" (1); 0 is unknown. */
+    fun focusOn(filter: Int) = filter > 1
+
     /** Short events beat recording, recording beats media, media beats idle. */
     /** States that stay on screen; two of them at once split the island into a pill and a bubble. */
     private val lasting = setOf(Mode.MEDIA, Mode.TORCH, Mode.LIVE, Mode.MIC, Mode.RECORD)

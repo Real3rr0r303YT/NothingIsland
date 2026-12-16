@@ -71,6 +71,7 @@ class IslandView(context: Context) : View(context) {
     var faceUnlock = false
     /** AudioManager ringer mode for the ring / silent flash. */
     var ringer = 2
+    var focus = false
     var micSince = 0L
     /** The second lasting state, shown as a bubble right of the pill; [split] 0..1 animates it out. */
     var second: Mode? = null
@@ -240,6 +241,8 @@ class IslandView(context: Context) : View(context) {
             Mode.RECORD -> drawRecord(canvas, w, h)
             Mode.MIC -> drawMic(canvas, w, h)
             Mode.RINGER -> drawRinger(canvas, w, h)
+            Mode.FOCUS -> drawFocus(canvas, w, h)
+            Mode.BATTERY -> drawLowBattery(canvas, w, h)
             Mode.CALL -> live?.let { drawCard(canvas, it, w) }
             Mode.LIVE -> live?.let { if (expanded) drawCard(canvas, it, w) else drawLive(canvas, it, w, h) }
             Mode.MEDIA -> media?.let { if (expanded) drawPlayer(canvas, it, w, h) else drawMini(canvas, it, w, h) }
@@ -500,6 +503,37 @@ class IslandView(context: Context) : View(context) {
         }
         val word = when { silent -> "Silent"; vibrate -> "Vibrate"; else -> "Ring" }
         big.color = if (silent) RED else Color.WHITE
+        c.drawText(word, w - h / 2 - big.measureText(word), baseline(big, h / 2), big)
+        big.color = Color.WHITE
+    }
+
+    /** Do Not Disturb switched, as on iOS: a purple moon left, "On" / "Off" right. */
+    private fun drawFocus(c: Canvas, w: Float, h: Float) {
+        val x = leftEar(w)
+        val s = h * 0.24f
+        val moon = Paint(red).apply { color = if (focus) PURPLE else 0xFF8E8E93.toInt() }
+        c.drawCircle(x, h / 2, s, moon)
+        c.drawCircle(x + s * 0.55f, h / 2 - s * 0.45f, s * 0.82f, Paint(red).apply { color = Color.BLACK })
+        val word = if (focus) "On" else "Off"
+        big.color = if (focus) PURPLE else 0xFF8E8E93.toInt()
+        c.drawText(word, w - h / 2 - big.measureText(word), baseline(big, h / 2), big)
+        big.color = Color.WHITE
+    }
+
+    /** Low battery warning, as on iOS: a red battery left, the percentage right. */
+    private fun drawLowBattery(c: Canvas, w: Float, h: Float) {
+        val x = leftEar(w)
+        val bw = h * 0.62f
+        val bh = h * 0.32f
+        val line = Paint(stroke).apply { color = 0x99FFFFFF.toInt() }
+        tmp.set(x - bw / 2, h / 2 - bh / 2, x + bw / 2, h / 2 + bh / 2)
+        c.drawRoundRect(tmp, bh * 0.28f, bh * 0.28f, line)
+        c.drawRect(x + bw / 2 + 2 * dp, h / 2 - bh * 0.2f, x + bw / 2 + 4 * dp, h / 2 + bh * 0.2f, Paint(red).apply { color = 0x99FFFFFF.toInt() })
+        val pad = 3 * dp
+        val fill = (bw - 2 * pad) * battery.coerceIn(3, 100) / 100f
+        c.drawRoundRect(x - bw / 2 + pad, h / 2 - bh / 2 + pad, x - bw / 2 + pad + fill, h / 2 + bh / 2 - pad, 2 * dp, 2 * dp, red)
+        val word = "$battery%"
+        big.color = RED
         c.drawText(word, w - h / 2 - big.measureText(word), baseline(big, h / 2), big)
         big.color = Color.WHITE
     }
@@ -874,6 +908,7 @@ class IslandView(context: Context) : View(context) {
         const val HOLD_MS = 280L
         const val RED = 0xFFD71921.toInt()
         const val GREEN = 0xFF30D158.toInt()
+        const val PURPLE = 0xFF7D6BFF.toInt()
         private const val CHIP = 0xFF1C1C1C.toInt()
     }
 }

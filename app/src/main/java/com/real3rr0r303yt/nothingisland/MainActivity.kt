@@ -71,6 +71,8 @@ class MainActivity : Activity() {
         col.addView(toggle("Screen recording", IslandService.KEY_RECORD))
         col.addView(toggle("Voice recording (microphone)", IslandService.KEY_MIC))
         col.addView(toggle("Ring / silent", IslandService.KEY_RINGER))
+        col.addView(toggle("Do Not Disturb on / off", IslandService.KEY_FOCUS))
+        col.addView(toggle("Low battery warning", IslandService.KEY_LOW_BATTERY))
         col.addView(toggle("Phone calls", IslandService.KEY_CALL))
         col.addView(toggle("Timer, stopwatch, alarm", IslandService.KEY_CLOCK))
         col.addView(toggle("Gaming mode (hide while playing)", IslandService.KEY_GAMING))
@@ -88,6 +90,9 @@ class MainActivity : Activity() {
         col.addView(button("PREVIEW ALL STATES") { prefs.edit().putLong(IslandService.KEY_TEST, System.nanoTime()).apply() })
         col.addView(space())
         col.addView(label("Tap: open / expand · Hold: flashlight · Pull down: quick settings · Swipe left/right: next/previous · Swipe up: hide · 100% offline, no internet permission · GPL-3.0", 11f, grey = true))
+        col.addView(space())
+        val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "?"
+        col.addView(label("v$version · Made by 3rr0r303YT", 12f, grey = true).apply { gravity = Gravity.CENTER; layoutParams = LinearLayout.LayoutParams(-1, -2) })
 
         setContentView(ScrollView(this).apply { addView(col) })
         // `adb shell am start -n <pkg>/.MainActivity --ez preview true` runs the preview (used by CI screenshots).
