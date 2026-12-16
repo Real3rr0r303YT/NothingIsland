@@ -154,11 +154,12 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
                 }
                 BluetoothDevice.ACTION_ACL_CONNECTED -> onHeadset(i)
                 Intent.ACTION_BATTERY_LOW -> if (prefs.getBoolean(KEY_LOW_BATTERY, true)) {
-                    // the sticky battery broadcast holds the level that triggered the warning
-                    val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-                    val level = b?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-                    val scale = b?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
-                    if (level >= 0) { view?.battery = level * 100 / scale.coerceAtLeast(1); flash(Mode.BATTERY, 3500) }
+                    batteryLevel(registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)))?.let { view?.battery = it }
+                    flash(Mode.BATTERY, 3500)
+                }
+                // The warning can arrive before the new level; the next level update corrects the number.
+                Intent.ACTION_BATTERY_CHANGED -> if (Mode.BATTERY in active) {
+                    batteryLevel(i)?.let { view?.battery = it; view?.invalidate() }
                 }
                 NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> if (prefs.getBoolean(KEY_FOCUS, true)) {
                     view?.focus = Island.focusOn(getSystemService(NotificationManager::class.java).currentInterruptionFilter)
@@ -191,6 +192,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
             addAction(Intent.ACTION_USER_PRESENT)
             addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
             addAction(Intent.ACTION_BATTERY_LOW)
+            addAction(Intent.ACTION_BATTERY_CHANGED)
             addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
             addAction(BATTERY_LEVEL_CHANGED)
         }
@@ -499,6 +501,12 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         } else if (!on && active.remove(Mode.MIC)) {
             render()
         }
+    }
+
+    private fun batteryLevel(i: Intent?): Int? {
+        val level = i?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = i?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        return if (level < 0) null else level * 100 / scale.coerceAtLeast(1)
     }
 
     private fun flash(mode: Mode, ms: Long) {
