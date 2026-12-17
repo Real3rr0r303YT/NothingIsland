@@ -81,3 +81,9 @@ Push a tag like `v1.0.0` and GitHub Actions publishes the APK and `SHA256SUMS.tx
 ☕ [Buy me a coffee](https://buymeacoffee.com/3rr0r303yt) · More apps: [NothingFanPage](https://github.com/Real3rr0r303YT/NothingFanPage)
 
 **Made by 3rr0r303YT on TikTok** · [GPL-3.0](LICENSE)
+
+## License
+
+Copyright (C) 2026 Real3rr0r303YT
+
+Licensed under the GNU General Public License v3.0 (GPLv3). See [LICENSE](LICENSE).
