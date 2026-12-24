@@ -64,6 +64,15 @@ class IslandTest {
     }
 
     @Test
+    fun stepsAsideForGamesAndAPhoneOnItsSide() {
+        assertEquals(true, Island.stepsAside(enabled = true, mode = Mode.MEDIA, gaming = true, sideways = false))
+        assertEquals(true, Island.stepsAside(enabled = true, mode = Mode.MEDIA, gaming = false, sideways = true))
+        assertEquals(false, Island.stepsAside(enabled = true, mode = Mode.MEDIA, gaming = false, sideways = false))
+        assertEquals(false, Island.stepsAside(enabled = true, mode = Mode.CALL, gaming = true, sideways = true))
+        assertEquals(false, Island.stepsAside(enabled = false, mode = Mode.MEDIA, gaming = true, sideways = true))
+    }
+
+    @Test
     fun torchFollowsTheArc() {
         assertEquals(0, Island.torchLevel(0f, 5))
         assertEquals(1, Island.torchLevel(0.1f, 5))

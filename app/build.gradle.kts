@@ -15,8 +15,8 @@ android {
         applicationId = "com.real3rr0r303yt.nothingisland"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24
-        versionName = "1.9.10"
+        versionCode = 25
+        versionName = "1.9.11"
     }
 
     // Release key comes from CI secrets (see release.yml); local builds fall back to the debug key.

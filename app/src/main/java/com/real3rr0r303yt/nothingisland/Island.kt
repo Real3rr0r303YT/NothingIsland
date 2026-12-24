@@ -88,6 +88,10 @@ object Island {
     fun hidePopups(enabled: Boolean, alerts: Boolean, wanted: Boolean, shown: Boolean, hidden: Boolean) =
         enabled && alerts && wanted && shown && !hidden
 
+    /** Gaming mode: steps aside for a game or a phone on its side (games, videos); a ringing call still shows. */
+    fun stepsAside(enabled: Boolean, mode: Mode, gaming: Boolean, sideways: Boolean) =
+        enabled && mode != Mode.CALL && (gaming || sideways)
+
     /** Android can't say which biometric unlocked the phone, so the face animation only plays without fingerprints. */
     fun faceUnlock(hasFace: Boolean, hasFingerprint: Boolean) = hasFace && !hasFingerprint
 

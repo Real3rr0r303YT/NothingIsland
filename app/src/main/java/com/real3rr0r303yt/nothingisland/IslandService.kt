@@ -13,12 +13,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.PixelFormat
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.Icon
+import android.hardware.display.DisplayManager
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
 import android.media.AudioRecordingConfiguration
@@ -34,9 +36,11 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.view.Display
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.Surface
 import android.view.WindowManager
 import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
@@ -235,6 +239,12 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         super.onDestroy()
     }
 
+    /** Turning the phone hides the island or brings it back. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        render()
+    }
+
     // ---------- overlay ----------
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -340,8 +350,10 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         v.live = if (mode == Mode.CALL) ringing else running.values.lastOrNull()
         if (animated) { if (!pulse.isStarted) pulse.start() } else pulse.cancel()
 
-        // Gaming mode: the island steps aside while a game is in front; only a ringing call still shows.
-        val hidden = mode != Mode.CALL && IslandAccess.gaming && prefs.getBoolean(KEY_GAMING, true)
+        // Rotation, not "landscape": a tablet whose normal position is landscape keeps its island.
+        val rotation = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)?.rotation
+        val sideways = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
+        val hidden = Island.stepsAside(prefs.getBoolean(KEY_GAMING, true), mode, IslandAccess.gaming, sideways)
         v.visibility = if (hidden) View.GONE else View.VISIBLE
         val (tw, th) = targetSize(mode)
         splitTo(if (hidden || expanded) null else Island.second(active, mode))
@@ -354,7 +366,7 @@ class IslandService : NotificationListenerService(), IslandView.Listener,
         else tl.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
         val sw = v.pillW.toInt()
         val sh = v.pillH.toInt()
-        // Hidden for a game: shrink the screen-wide window too, so no strip of the game loses its touches.
+        // Hidden: shrink the screen-wide window too, so no strip of the game or video loses its touches.
         if (touch != null) {
             val vw = if (hidden) 1 else WindowManager.LayoutParams.MATCH_PARENT
             if (params.width != vw) { params.width = vw; runCatching { wm.updateViewLayout(v, params) } }

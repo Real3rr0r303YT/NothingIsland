@@ -75,7 +75,7 @@ class MainActivity : Activity() {
         col.addView(toggle("Low battery warning", IslandService.KEY_LOW_BATTERY))
         col.addView(toggle("Phone calls", IslandService.KEY_CALL))
         col.addView(toggle("Timer, stopwatch, alarm", IslandService.KEY_CLOCK))
-        col.addView(toggle("Gaming mode (hide while playing)", IslandService.KEY_GAMING))
+        col.addView(toggle("Gaming mode (hide in games and landscape)", IslandService.KEY_GAMING))
         col.addView(toggle("Unlock animation (Face ID style)", IslandService.KEY_UNLOCK))
         col.addView(toggle("Flashlight (hold the island)", IslandService.KEY_TORCH))
         if (Glyphs.target != null) col.addView(toggle("Glyph lights with the flashlight", IslandService.KEY_GLYPH, false))

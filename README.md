@@ -23,7 +23,7 @@ camera and morphs to show what's happening: music, volume, charging and notifica
 | Ring / silent | Switching the ringer shows a bell with "Ring", "Vibrate" or a red crossed bell with "Silent" | Can be switched off |
 | Voice recording | While an app records from the microphone: red waveform, recording time and a stop ring | Can be switched off |
 | Two at once | Two lasting states (music, timer, flashlight, recording) split the island: the second one drips out into a small bubble | Tap the bubble to swap |
-| Gaming mode | The island hides while a game is in front (only a ringing call still shows). Games are found by their category, their publisher (Supercell, Roblox, ...) or a game engine inside the APK (Unity, Unreal, Godot, ...) | Switch it off in the app |
+| Gaming mode | The island hides while a game is in front and while the phone is held sideways, so landscape games and videos stay clear (only a ringing call still shows). Games are found by their category, their publisher (Supercell, Roblox, ...) or a game engine inside the APK (Unity, Unreal, Godot, ...) | Switch it off in the app |
 | Music (Spotify, YouTube Music, any player) | Album art on the left, a waveform in the cover's own colour on the right, like the iPhone | Tap to open the player |
 | Player | Cover, title, artist, coloured waveform, thin progress bar with elapsed and remaining time, ⏮ ⏯ ⏭ plus open app and volume | Swipe left/right for next/previous, swipe up to close |
 | TikTok, Instagram, browser audio | Same pill, even without a media session | ⏮ ⏯ ⏭ are sent as media keys |
@@ -50,7 +50,7 @@ so the pill fits any camera cutout. Every part can be switched off.
 5. Optional, **Only island notifications**: hides Android's own pop-ups so each message shows once, on the island's glass.
    Android lets an app change that only after one command from a PC (USB debugging on):
    `adb shell pm grant com.real3rr0r303yt.nothingisland android.permission.WRITE_SECURE_SETTINGS`.
-   The pop-ups come back while a game hides the island and when the island or the switch is off. Turn the switch off before uninstalling.
+   The pop-ups come back while gaming mode hides the island and when the island or the switch is off. Turn the switch off before uninstalling.
 
 Android 8.0+ · tiny APK, no AndroidX, no Google libraries.
 
